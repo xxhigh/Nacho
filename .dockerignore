@@ -1,0 +1,10 @@
+.git
+.venv
+.local
+question_images
+**/node_modules
+**/dist
+**/target
+.env
+.DS_Store
+

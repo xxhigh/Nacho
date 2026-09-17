@@ -1,0 +1,13 @@
+.DS_Store
+.venv/
+.env
+backend/target/
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+.local/
+*.log
+.hallmark/
+question_images/
+capture_question_images.py

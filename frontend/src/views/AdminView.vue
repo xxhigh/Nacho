@@ -1,0 +1,48 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { api, errorMessage } from '../api'
+import type { ImportReport, Issue } from '../types'
+
+const key = ref('')
+const busy = ref(false)
+const error = ref('')
+const report = ref<ImportReport>()
+const issues = ref<Issue[]>()
+const uploaded = ref<{ url: string; byteSize: number }>()
+const file = ref<File>()
+function chooseFile(event: Event) { file.value = (event.target as HTMLInputElement).files?.[0]; uploaded.value = undefined }
+async function run(action: 'import' | 'issues' | 'upload') {
+  if (busy.value) return
+  if (!key.value.trim()) { error.value = '관리자 키를 입력해주세요.'; return }
+  busy.value = true; error.value = ''
+  const headers = { 'X-Admin-Token': key.value }
+  try {
+    if (action === 'import') {
+      report.value = await api<ImportReport>('/admin/imports', { method: 'POST', headers })
+      issues.value = await api<Issue[]>('/admin/issues', { headers })
+    } else if (action === 'issues') issues.value = await api<Issue[]>('/admin/issues', { headers })
+    else {
+      if (!file.value) throw new Error('업로드할 이미지를 선택해주세요.')
+      if (file.value.size > 10 * 1024 * 1024) throw new Error('이미지는 10MB 이하로 업로드해주세요.')
+      const body = new FormData(); body.append('file', file.value)
+      uploaded.value = await api('/admin/media', { method: 'POST', headers, body })
+    }
+  } catch (e) { error.value = errorMessage(e) }
+  finally { busy.value = false }
+}
+</script>
+
+<template>
+  <div class="page-top"><span>콘텐츠 작업 공간</span><span>관리자</span></div>
+  <header class="page-heading"><h1>문항을 준비하는 곳.</h1><p>문항을 가져오고, 검수가 필요한 내용을 확인하세요.</p></header>
+  <div v-if="error" class="error" role="alert">{{ error }}</div>
+  <label class="admin-key">관리자 키<input v-model="key" type="password" autocomplete="off" :aria-invalid="!!error" /><span class="helper">관리자 키는 이 화면을 떠나면 지워집니다.</span></label>
+  <p v-if="busy" role="status">처리 중입니다. 문항 가져오기는 잠시 걸릴 수 있습니다…</p>
+  <section class="admin-section"><h2>시험 문항 가져오기</h2><p>준비된 문항 폴더에서 시험을 등록합니다. 기존 문항은 갱신되며, 진행 중인 응시 기록은 유지됩니다.</p><div class="actions start"><button class="button primary" :disabled="busy" @click="run('import')">문항 가져오기</button><button class="button" :disabled="busy" @click="run('issues')">검수 목록 확인</button></div>
+    <div v-if="report" class="success" role="status">{{ report.exams }}회차 · {{ report.imported }}문항 처리 · 검수 필요 {{ report.needsReview }}문항<template v-if="report.errors.length"><p v-for="message in report.errors" :key="message">{{ message }}</p></template></div>
+  </section>
+  <section class="admin-section"><h2>이미지 업로드</h2><p>JPEG, PNG, GIF, WebP · 최대 10MB</p><label class="file-input">이미지 파일<input type="file" accept="image/jpeg,image/png,image/gif,image/webp" :disabled="busy" @change="chooseFile" /></label><button class="button" :disabled="busy || !file" @click="run('upload')">이미지 업로드</button>
+    <div v-if="uploaded" class="upload-result"><p role="status">이미지가 업로드되었습니다.</p><a :href="uploaded.url" target="_blank" rel="noopener">업로드 이미지 열기 ↗</a><code>{{ uploaded.url }}</code><p class="helper">현재는 이미지 보관까지 지원합니다. 문항 연결은 별도 편집 기능이 필요합니다.</p><img :src="uploaded.url" alt="업로드한 이미지 미리보기" /></div>
+  </section>
+  <section v-if="issues" class="admin-section"><h2>검수가 필요한 문항 <span class="quiet">{{ issues.length }}</span></h2><p v-if="!issues.length">검수가 필요한 문항이 없습니다.</p><article v-for="item in issues" :key="`${item.sourceKey}-${item.number}`" class="issue-row"><h3>{{ item.title }} · {{ item.number }}번</h3><ul><li v-for="reason in item.issues" :key="reason">{{ reason }}</li></ul></article></section>
+</template>
