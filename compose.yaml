@@ -26,7 +26,7 @@ services:
       QUESTION_SOURCE: /data/questions
       MEDIA_ROOT: /data/media
       IMPORT_ON_STARTUP: "true"
-      EXAM_DURATION_MINUTES: ${EXAM_DURATION_MINUTES:-90}
+      EXAM_DURATION_MINUTES: ${EXAM_DURATION_MINUTES:-75}
     volumes:
       - ./question_images:/data/questions:ro
       - media_data:/data/media

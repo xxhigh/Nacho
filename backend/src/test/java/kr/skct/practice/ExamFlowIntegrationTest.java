@@ -51,11 +51,12 @@ class ExamFlowIntegrationTest {
         String sourceKey = "fixture-" + UUID.randomUUID();
         fixture(sourceKey, 1, "", 1);
         fixture(sourceKey, 2, "<img src='file:///missing.png'>", 2);
+        fixture(sourceKey, 21, "", 1);
         assertThat(request("POST", "/api/admin/imports", "X-Admin-Token", "wrong", "").statusCode()).isEqualTo(403);
         assertThat(request("POST", "/api/admin/imports", "X-Admin-Token", "integration-admin", "").statusCode()).isEqualTo(200);
         assertThat(request("POST", "/api/admin/imports", "X-Admin-Token", "integration-admin", "").statusCode()).isEqualTo(200);
         UUID exam = jdbc.sql("SELECT id FROM exams WHERE source_key = :key").param("key", sourceKey).query(UUID.class).single();
-        assertThat(jdbc.sql("SELECT count(*) FROM questions WHERE exam_id = :id").param("id", exam).query(Integer.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT count(*) FROM questions WHERE exam_id = :id").param("id", exam).query(Integer.class).single()).isEqualTo(3);
         JsonNode started = json(request("POST", "/api/exams/" + exam + "/attempts", null, null, ""));
         String id = started.path("id").asText(), token = started.path("token").asText();
         assertThat(request("GET", "/api/attempts/" + id, "X-Attempt-Token", "0".repeat(64), null).statusCode()).isEqualTo(403);
@@ -64,6 +65,7 @@ class ExamFlowIntegrationTest {
         assertThat(publicResponse.body()).doesNotContain("\"answers\"", "explanation", "source_record", "onclick", "<script");
         var questions = json(publicResponse).path("questions");
         assertThat(questions.size()).isEqualTo(1);
+        assertThat(json(publicResponse).path("currentSectionName").asText()).isEqualTo("언어이해");
         String questionId = questions.get(0).path("id").asText();
         assertThat(request("PUT", "/api/attempts/" + id + "/answers/" + questionId, "X-Attempt-Token", token,
                 "{\"selected\":[99],\"flagged\":false}").statusCode()).isEqualTo(400);
@@ -71,6 +73,12 @@ class ExamFlowIntegrationTest {
                 "{\"selected\":[1],\"flagged\":true}").statusCode()).isEqualTo(204);
         var resumed = json(request("GET", "/api/attempts/" + id, "X-Attempt-Token", token, null));
         assertThat(resumed.path("questions").get(0).path("selected").get(0).asInt()).isEqualTo(1);
+        assertThat(request("POST", "/api/attempts/" + id + "/sections/1/complete", "X-Attempt-Token", token, "").statusCode()).isEqualTo(204);
+        var secondSection = json(request("GET", "/api/attempts/" + id, "X-Attempt-Token", token, null));
+        assertThat(secondSection.path("currentSectionName").asText()).isEqualTo("자료해석");
+        assertThat(secondSection.path("questions").get(0).path("number").asInt()).isEqualTo(21);
+        assertThat(request("PUT", "/api/attempts/" + id + "/answers/" + questionId, "X-Attempt-Token", token,
+                "{\"selected\":[2],\"flagged\":false}").statusCode()).isEqualTo(409);
         // Changing source answer while an attempt is running must not alter its grading.
         fixture(sourceKey, 1, "", 2);
         assertThat(request("POST", "/api/admin/imports", "X-Admin-Token", "integration-admin", "").statusCode()).isEqualTo(200);
@@ -84,7 +92,11 @@ class ExamFlowIntegrationTest {
         assertThat(request("GET", "/api/admin/issues", "X-Admin-Token", "integration-admin", null).body()).contains(sourceKey);
         var expired = json(request("POST", "/api/exams/" + exam + "/attempts", null, null, ""));
         UUID expiredId = UUID.fromString(expired.path("id").asText());
-        jdbc.sql("UPDATE attempts SET started_at = now() - interval '2 minutes', deadline_at = now() - interval '1 minute' WHERE id = :id")
+        jdbc.sql("""
+                UPDATE attempts SET started_at = now() - interval '101 minutes',
+                section_started_at = now() - interval '101 minutes', deadline_at = now() - interval '1 minute'
+                WHERE id = :id
+                """)
                 .param("id", expiredId).update();
         var expiryResult = json(request("GET", "/api/attempts/" + expiredId + "/result", "X-Attempt-Token", expired.path("token").asText(), null));
         assertThat(expiryResult.path("score").asInt()).isZero();

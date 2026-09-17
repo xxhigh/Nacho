@@ -80,7 +80,10 @@ public class QuestionImporter implements ApplicationRunner {
     private int[] importExam(String key, List<Path> records) {
         // Also serializes imports across multiple server processes sharing the same database.
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(:key))").param("key", "import:" + key).query((rs, n) -> 0).list();
-        jdbc.sql("INSERT INTO exams(id, source_key, title, duration_minutes) VALUES (:id, :key, :title, :duration) ON CONFLICT (source_key) DO NOTHING")
+        jdbc.sql("""
+                INSERT INTO exams(id, source_key, title, duration_minutes) VALUES (:id, :key, :title, :duration)
+                ON CONFLICT (source_key) DO UPDATE SET title = excluded.title, duration_minutes = excluded.duration_minutes
+                """)
                 .param("id", UUID.randomUUID()).param("key", key).param("title", title(key)).param("duration", duration).update();
         UUID examId = jdbc.sql("SELECT id FROM exams WHERE source_key = :key").param("key", key).query(UUID.class).single();
         // Removed/invalid source rows must not remain publishable after re-import.

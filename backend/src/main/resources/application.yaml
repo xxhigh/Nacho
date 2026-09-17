@@ -25,9 +25,8 @@ management:
 app:
   source-directory: ${QUESTION_SOURCE:../question_images}
   import-on-startup: ${IMPORT_ON_STARTUP:false}
-  exam-duration-minutes: ${EXAM_DURATION_MINUTES:90}
+  exam-duration-minutes: ${EXAM_DURATION_MINUTES:75}
   admin-token: ${ADMIN_TOKEN:}
   storage:
     type: ${STORAGE_TYPE:local}
     local-root: ${MEDIA_ROOT:../.local/media}
-

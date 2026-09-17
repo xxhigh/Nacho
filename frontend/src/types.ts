@@ -3,9 +3,15 @@ export interface Choice { number: number; content: Block }
 export interface Content { question: Block; passage: Block; choices: Choice[] }
 export interface Exam { id: string; title: string; sourceKey: string; durationMinutes: number; questionCount: number; reviewCount: number }
 export interface Question { id: string; number: number; content: Content; selected: number[]; flagged: boolean; multiple: boolean }
+export interface ExamSection {
+  number: number; key: string; name: string; firstQuestion: number; lastQuestion: number;
+  questionCount: number; answeredCount: number; status: 'completed' | 'current' | 'locked'
+}
 export interface Attempt {
   id: string; examId: string; title: string; serverTime: string; startedAt: string;
-  deadlineAt: string; submittedAt: string | null; score: number | null; questions: Question[]
+  deadlineAt: string; sectionStartedAt: string; sectionDeadlineAt: string; sectionDurationMinutes: number;
+  currentSection: number; currentSectionName: string; totalQuestions: number; answeredCount: number;
+  submittedAt: string | null; score: number | null; sections: ExamSection[]; questions: Question[]
 }
 export interface Review { id: string; number: number; content: Content; selected: number[]; answers: number[]; correct: boolean; explanation: Block; tips: Block }
 export interface Result { id: string; title: string; score: number; total: number; submittedAt: string; questions: Review[] }

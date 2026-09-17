@@ -1,6 +1,6 @@
 # 차근 · 인적성 연습실
 
-Spring Boot + Vue 3(TypeScript) + PostgreSQL로 구성한 인적성 모의고사 프로젝트입니다. 기존 `question_images/`의 `source.json`과 로컬 이미지를 가져와 시험 시작, 답안 저장, 제출·채점, 해설 복습을 제공합니다. 서비스 이름과 화면 디자인은 임시안입니다.
+Spring Boot + Vue 3(TypeScript) + PostgreSQL로 구성한 인적성 모의고사 프로젝트입니다. 기존 `question_images/`의 `source.json`과 로컬 이미지를 가져와 영역별 시험 진행, 답안 저장, 제출·채점, 해설 복습을 제공합니다. 서비스 이름은 임시안입니다.
 
 ## Docker로 실행
 
@@ -75,10 +75,10 @@ http://localhost:5173 에 접속합니다. Vite는 `/api`를 `localhost:8081`로
 | `STORAGE_TYPE` | `local`. 다른 구현은 아직 미제공 |
 | `IMPORT_ON_STARTUP` | 로컬 `false`, Compose `true` |
 | `ADMIN_TOKEN` | 로컬 기본 공백이면 관리자 API 비활성화 |
-| `EXAM_DURATION_MINUTES` | 새 시험의 연습용 제한 시간 `90` |
+| `EXAM_DURATION_MINUTES` | 시험 목록에 저장하는 전체 기준 시간 `75`. 실제 진행은 영역별 15분을 서버에서 강제 |
 | `API_PROXY_TARGET` | Vite API 대상 `http://localhost:8081` |
 
-기존 시험의 제한 시간은 재가져오기로 덮어쓰지 않습니다. 실제 기업별 제한 시간과 영역 구성은 [미결 사항](docs/DECISIONS.md)에 정리했습니다.
+재가져오기는 기존 시험의 기준 시간도 갱신합니다. 시험은 5개 영역 × 15분으로 총 75분이며, 영역 간 남은 시간은 이월되지 않습니다.
 
 ## 구조와 API
 
@@ -96,8 +96,9 @@ capture_question_images.py 기존 수집 스크립트
 | --- | --- |
 | `GET /api/exams` | 출제 가능 문항 수와 검수 문항 수를 포함한 시험 목록 |
 | `POST /api/exams/{id}/attempts` | 응시 생성, 응시 ID와 비밀 토큰 반환 |
-| `GET /api/attempts/{id}` | 문제·저장 답안·서버 시간 조회 |
+| `GET /api/attempts/{id}` | 현재 영역 문제·영역 마감 시각·전체 진행 상태 조회 |
 | `PUT /api/attempts/{id}/answers/{questionId}` | `{ "selected": [1], "flagged": false }` 저장 |
+| `POST /api/attempts/{id}/sections/{section}/complete` | 현재 영역 확정 제출 및 다음 영역 시작 |
 | `POST /api/attempts/{id}/submit` | 멱등 제출·채점 |
 | `GET /api/attempts/{id}/result` | 제출 후 정답·해설 조회 |
 | `GET /api/media/{id}` | 이미지 제공 |

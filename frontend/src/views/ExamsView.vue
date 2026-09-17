@@ -63,7 +63,7 @@ onMounted(load)
     <div v-else class="exam-list">
       <article v-for="exam in visible" :key="exam.id" class="exam-row">
         <div class="exam-year" aria-hidden="true">{{ exam.sourceKey.slice(0, 4) }}</div>
-        <div class="exam-info"><h3>{{ exam.title }}</h3><p>{{ exam.questionCount }}문항 <span>·</span> {{ exam.durationMinutes }}분
+        <div class="exam-info"><h3>{{ exam.title }}</h3><p>{{ exam.questionCount }}문항 <span>·</span> 5개 영역 <span>·</span> 영역별 15분
           <span v-if="exam.reviewCount" class="review-note">· 검수 중 {{ exam.reviewCount }}문항 제외</span></p></div>
         <button class="button" :disabled="exam.questionCount === 0 || !!busy" @click="select(exam)">{{ exam.questionCount ? '시험 시작' : '검수 중' }} <span aria-hidden="true">↗</span></button>
       </article>
@@ -71,7 +71,7 @@ onMounted(load)
   </section>
   <aside class="study-note"><span class="note-symbol" aria-hidden="true">↳</span><div><h2>정답보다 중요한 건, 틀린 이유.</h2><p>제출 후 정답과 해설을 확인할 수 있습니다. 헷갈리는 문제에는 검토 표시를 남겨보세요.</p></div></aside>
   <dialog ref="dialog" @click="e => { if (e.target === dialog && !busy) dialog?.close() }" @cancel="e => { if (busy) e.preventDefault() }">
-    <template v-if="selected"><h2>{{ selected.title }}</h2><p>{{ selected.questionCount }}문항 · {{ selected.durationMinutes }}분</p><p>시작하면 시간이 흐릅니다. 답안은 자동 저장되며, 제출 후에는 수정할 수 없습니다.</p>
+    <template v-if="selected"><h2>{{ selected.title }}</h2><p>{{ selected.questionCount }}문항 · 5개 영역 · 영역별 15분</p><p>영역별 남은 시간은 다음 영역으로 이월되지 않습니다. 시작하면 시간이 흐르며 답안은 자동 저장됩니다.</p>
       <div class="actions"><button :disabled="!!busy" @click="dialog?.close()">돌아가기</button><button class="button primary" :disabled="!!busy" :aria-busy="!!busy" @click="start">{{ busy ? '시작 중…' : '응시 시작' }}</button></div></template>
   </dialog>
 </template>

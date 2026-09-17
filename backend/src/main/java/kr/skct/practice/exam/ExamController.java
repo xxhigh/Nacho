@@ -37,6 +37,13 @@ public class ExamController {
         attempts.save(id, token, questionId, answer.selected(), answer.flagged());
     }
 
+    @PostMapping("/attempts/{id}/sections/{section}/complete")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void completeSection(@PathVariable UUID id, @PathVariable int section,
+                                @RequestHeader("X-Attempt-Token") String token) {
+        attempts.completeSection(id, token, section);
+    }
+
     @PostMapping("/attempts/{id}/submit")
     public AttemptService.Result submit(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token) {
         return attempts.submit(id, token);
@@ -47,4 +54,3 @@ public class ExamController {
         return attempts.result(id, token);
     }
 }
-

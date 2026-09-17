@@ -1,11 +1,16 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 const route = useRoute()
+const examMode = computed(() => route.path.startsWith('/attempts/'))
 </script>
 
 <template>
   <a class="skip-link" href="#main">본문으로 이동</a>
-  <div class="app-shell">
+  <div v-if="examMode" class="exam-app-shell">
+    <main id="main" tabindex="-1"><RouterView :key="route.path" /></main>
+  </div>
+  <div v-else class="app-shell">
     <header class="rail">
       <RouterLink to="/" class="brand" aria-label="차근, 시험 목록"><span class="brand-mark">c.</span><span>차근<small>인적성 연습실</small></span></RouterLink>
       <nav aria-label="주 메뉴">
