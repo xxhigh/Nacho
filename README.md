@@ -1,0 +1,141 @@
+# 차근 · 인적성 연습실
+
+Spring Boot + Vue 3(TypeScript) + PostgreSQL로 구성한 인적성 모의고사 프로젝트입니다. 기존 `question_images/`의 `source.json`과 로컬 이미지를 가져와 시험 시작, 답안 저장, 제출·채점, 해설 복습을 제공합니다. 서비스 이름과 화면 디자인은 임시안입니다.
+
+## Docker로 실행
+
+Docker Desktop 또는 Docker Engine + Compose가 필요합니다. 저장소 루트에서 실행합니다.
+
+```sh
+cp .env.example .env
+docker compose up --build -d
+docker compose logs -f backend
+```
+
+브라우저에서 **http://localhost:8080**에 접속합니다. 최초 실행에는 의존성 다운로드, DB 생성, 문항·이미지 가져오기가 진행되므로 시간이 걸립니다. `Question import: Report[...]` 로그로 처리 결과를 확인할 수 있습니다.
+
+- `frontend`: Vue 정적 파일과 `/api` 프록시를 제공하는 Nginx.
+- `backend`: Spring Boot API. 외부에 직접 포트를 노출하지 않습니다.
+- `postgres`: PostgreSQL 17. 로컬 개발용으로 `127.0.0.1:5432`에 연결합니다.
+- `postgres_data`: DB 영속 볼륨.
+- `media_data`: 업로드·가져온 이미지 영속 볼륨.
+- `question_images/`: 백엔드에 읽기 전용 마운트합니다. 원본을 수정하지 않습니다.
+
+```sh
+docker compose ps
+docker compose logs --tail=100 backend
+docker compose down
+```
+
+`down`은 영속 볼륨을 보존합니다. `down -v`는 DB와 이미지 볼륨을 삭제하므로 초기화하려는 경우에만 사용하세요. 기본 포트가 사용 중이면 `.env`의 `WEB_PORT`, `POSTGRES_PORT`를 변경합니다.
+
+## 문항 가져오기와 이미지 업로드
+
+첫 실행과 백엔드 재시작 시 전체 데이터를 재검증합니다. 시험/문항은 원본 폴더명과 번호로 갱신되고 이미지는 내용 해시로 중복 저장을 피합니다. 한 회차는 하나의 DB 트랜잭션으로 처리되며 실패하면 해당 회차 변경 전체가 롤백됩니다.
+
+`/admin`에서 `.env`의 `ADMIN_TOKEN`을 입력하면 수동 재가져오기, 검수 목록 조회, 이미지 업로드가 가능합니다. 키는 브라우저 저장소에 보관하지 않습니다. 업로드는 JPEG/PNG/GIF/WebP, 파일당 10MB까지 지원합니다. 업로드 응답의 `/api/media/{id}` URL로 이미지를 확인할 수 있습니다. 문항에 새 이미지를 연결하는 편집 기능은 아직 없습니다.
+
+가져오기 대상은 `<시험폴더>/<문항번호>/source.json`의 스키마 버전 2입니다. 원본 `problems.json`, `progress.json`, `screenshot.png`는 공개하지 않습니다. 질문·지문·보기의 필수 이미지 누락, 잘못된 정답, 수집 미완료 문항은 검수 대상으로 저장하고 출제에서 제외합니다. 해설 편집기에 남은 임시 GIF는 같은 풀이가 텍스트·TeX로 존재하면 제거하고 출제합니다. HTML은 허용 태그만 남기고 실제 문제 이미지는 로컬 미디어 ID로 변환합니다. 재검수 내역은 [이미지 누락 재검수](docs/CONTENT_REVIEW.md)에 있습니다.
+
+## 로컬 개발
+
+Java 21, Maven 3.9+, Node.js 22.12+, PostgreSQL 17을 사용합니다. 프런트엔드는 [Vue 공식 Vite/TypeScript 구성](https://vuejs.org/guide/quick-start)을 따르며, Java 호환 범위는 [Spring Boot 공식 문서](https://docs.spring.io/spring-boot/system-requirements.html)를 참고하세요.
+
+DB만 컨테이너로 실행:
+
+```sh
+docker compose up -d postgres
+```
+
+별도 터미널에서 백엔드:
+
+```sh
+cd backend
+ADMIN_TOKEN=local-development-admin-change-me IMPORT_ON_STARTUP=true mvn spring-boot:run
+```
+
+별도 터미널에서 프런트엔드:
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+http://localhost:5173 에 접속합니다. Vite는 `/api`를 `localhost:8081`로 전달합니다. Maven 실행은 루트 `.env`를 자동으로 읽지 않으므로 DB 비밀번호/포트를 바꿨다면 환경변수도 전달하세요.
+
+최초 `npm install`에서 `package-lock.json`을 생성합니다. 이후에는 이 파일을 저장소에 보관하고 `npm ci`로 설치하세요. 현재 환경의 실제 검증 범위는 [검증 기록](docs/VERIFICATION.md)에 구분했습니다.
+
+| 환경변수 | 기본값 / 역할 |
+| --- | --- |
+| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/skct` |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | `skct`, `skct-local-dev` |
+| `QUESTION_SOURCE` | 백엔드 작업 디렉터리 기준 `../question_images` |
+| `MEDIA_ROOT` | 백엔드 작업 디렉터리 기준 `../.local/media` |
+| `STORAGE_TYPE` | `local`. 다른 구현은 아직 미제공 |
+| `IMPORT_ON_STARTUP` | 로컬 `false`, Compose `true` |
+| `ADMIN_TOKEN` | 로컬 기본 공백이면 관리자 API 비활성화 |
+| `EXAM_DURATION_MINUTES` | 새 시험의 연습용 제한 시간 `90` |
+| `API_PROXY_TARGET` | Vite API 대상 `http://localhost:8081` |
+
+기존 시험의 제한 시간은 재가져오기로 덮어쓰지 않습니다. 실제 기업별 제한 시간과 영역 구성은 [미결 사항](docs/DECISIONS.md)에 정리했습니다.
+
+## 구조와 API
+
+```text
+backend/                  Spring Boot, JDBC, Flyway, 테스트
+frontend/                 Vue 화면, TypeScript, Vite, Playwright
+question_images/          기존 문항 원본 (읽기 전용)
+tokens.css                화면 색상·글꼴·간격 토큰
+compose.yaml              앱·DB 컨테이너와 영속 볼륨
+docs/                     구조 설명, 미결 사항, 검증 기록
+capture_question_images.py 기존 수집 스크립트
+```
+
+| API | 역할 |
+| --- | --- |
+| `GET /api/exams` | 출제 가능 문항 수와 검수 문항 수를 포함한 시험 목록 |
+| `POST /api/exams/{id}/attempts` | 응시 생성, 응시 ID와 비밀 토큰 반환 |
+| `GET /api/attempts/{id}` | 문제·저장 답안·서버 시간 조회 |
+| `PUT /api/attempts/{id}/answers/{questionId}` | `{ "selected": [1], "flagged": false }` 저장 |
+| `POST /api/attempts/{id}/submit` | 멱등 제출·채점 |
+| `GET /api/attempts/{id}/result` | 제출 후 정답·해설 조회 |
+| `GET /api/media/{id}` | 이미지 제공 |
+| `POST /api/admin/imports` | 서버에 마운트된 원본 재가져오기 |
+| `GET /api/admin/issues` | 검수 목록 |
+| `POST /api/admin/media` | `multipart/form-data`의 `file` 이미지 업로드 |
+
+응시 API에는 `X-Attempt-Token`, 관리자 API에는 `X-Admin-Token` 헤더가 필요합니다. 응시 토큰은 브라우저 로컬 저장소, 토큰 해시는 DB에 보관합니다. 응시 링크만으로 타인의 기록을 조회할 수 없습니다. 로그인 및 여러 기기 간 기록 동기화는 미구현입니다.
+
+## 검증
+
+```sh
+cd backend
+mvn test
+```
+
+일반 테스트는 이미지 경로 제한, 파일 형식, HTML 정제, 문항 검수를 검증합니다. PostgreSQL 통합 테스트는 별도의 테스트 DB가 있을 때 실행합니다.
+
+```sh
+# 예: 개발 DB 컨테이너에 전용 테스트 DB를 한 번 생성
+docker compose exec postgres createdb -U skct skct_test
+cd backend
+TEST_DATABASE_URL=jdbc:postgresql://localhost:5432/skct_test mvn test
+```
+
+사용자/비밀번호가 다르면 `TEST_DATABASE_USER`, `TEST_DATABASE_PASSWORD`도 전달합니다. 통합 테스트는 고유 이름의 fixture 시험과 응시 기록을 생성합니다. 개발·운영 DB를 테스트에 지정하지 마세요.
+
+```sh
+cd frontend
+npm run build
+npx playwright install chromium
+npm run test:e2e
+# 백엔드가 실행 중이고 실제 문항이 등록되어 있을 때 전체 응시 흐름까지 검증
+E2E_REAL_API=true npm run test:e2e
+```
+
+## 이후 저장소 교체
+
+`MediaStorage` 인터페이스의 `put`, `get`을 구현한 S3 어댑터를 추가하고 `STORAGE_TYPE`으로 선택하게 하면 됩니다. DB에는 공급자 URL 대신 저장소 키가 보관됩니다. 기존 객체를 같은 키로 복사하면 `/api/media/{id}`를 유지할 수 있습니다. S3 업로드, 서명 URL, 컨테이너 레지스트리 배포는 현재 구현에 포함되지 않습니다.
+
+추가 정책과 운영 전 남은 작업은 [DECISIONS.md](docs/DECISIONS.md), 데이터 흐름은 [ARCHITECTURE.md](docs/ARCHITECTURE.md)를 참고하세요.
