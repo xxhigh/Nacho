@@ -5,11 +5,74 @@ const exam = {
   durationMinutes: 75, questionCount: 100, reviewCount: 0,
 }
 
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/auth/me', route => route.fulfill({ json: {
+    id: '00000000-0000-0000-0000-000000000100',
+    email: 'learner@example.com', displayName: '학습자', avatarUrl: '/google-avatar.svg', admin: false,
+  } }))
+  await page.route('**/google-avatar.svg', route => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#EA002C"/></svg>',
+  }))
+  await page.route('**/api/auth/configuration', route => route.fulfill({ json: { googleEnabled: true } }))
+  await page.route('**/api/auth/logout', route => route.fulfill({ status: 204 }))
+})
+
+test('Google 로그인 후에만 시험 목록에 접근하고 로그아웃하면 다시 차단한다', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.route('**/api/exams', route => route.fulfill({ json: [exam] }))
+  await page.route('**/oauth2/authorization/google', route => route.fulfill({
+    status: 302, headers: { location: '/' }, body: '',
+  }))
+  await page.goto('/login')
+  await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible()
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Nacho 시험 연습으로 돌아가기' })).toHaveCount(0)
+  await expect(page.locator('.login-brand-mark')).toHaveText('N')
+  await expect(page.locator('.login-brand > span:last-child')).toHaveCSS('font-family', /Prisma/)
+  await expect.poll(() => page.evaluate(() => document.fonts.check('16px Prisma'))).toBe(true)
+  await expect(page.getByRole('button', { name: 'Google로 계속하기' })).toBeEnabled()
+  await page.screenshot({ path: '/private/tmp/skct-login-desktop.png', fullPage: true })
+
+  await page.getByRole('button', { name: 'Google로 계속하기' }).click()
+  await expect(page).toHaveURL('/')
+  await expect(page.getByRole('heading', { name: exam.title })).toBeVisible()
+  const accountMenu = page.getByRole('button', { name: '학습자 계정 메뉴' })
+  await expect(accountMenu.getByRole('img', { name: '학습자 프로필 이미지' })).toBeVisible()
+  await expect(accountMenu).toContainText('학습자')
+  await expect(accountMenu).toContainText('learner@example.com')
+  await accountMenu.click()
+  await expect(page.getByRole('menuitem', { name: /설정/ })).toHaveAttribute('data-disabled', '')
+  await expect(page.getByRole('menuitem', { name: '로그아웃', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menuitem', { name: '로그아웃', exact: true })).toHaveCount(0)
+  await accountMenu.click()
+
+  await page.unroute('**/api/auth/me')
+  await page.route('**/api/auth/me', route => route.fulfill({ status: 401, json: { message: '로그인이 필요합니다.' } }))
+  await page.getByRole('menuitem', { name: '로그아웃', exact: true }).click()
+  await expect(page).toHaveURL('/login')
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/login\?redirect=/)
+  expect(new URL(page.url()).searchParams.get('redirect')).toBe('/')
+
+  for (const width of [320, 375, 414, 768, 1440]) {
+    await page.goto('/login')
+    await page.setViewportSize({ width, height: 1000 })
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (width === 375) await page.screenshot({ path: '/private/tmp/skct-login-mobile.png', fullPage: true })
+  }
+})
+
 test('시험 목록은 작은 화면에서도 넘치지 않고 검색과 시작 안내를 제공한다', async ({ page }) => {
   await page.route('**/api/exams', route => route.fulfill({ json: [exam] }))
   await page.goto('/')
+  await expect(page.locator('.brand-mark')).toHaveText('N')
+  await expect(page.locator('.brand-copy')).toHaveCSS('font-family', /Prisma/)
   await expect(page.getByRole('heading', { name: exam.title })).toBeVisible()
-  for (const width of [320, 375, 414, 768, 1440]) {
+  await expect(page.getByRole('link', { name: '문항 관리' })).toHaveCount(0)
+  await expect(page.getByText('관리', { exact: true })).toHaveCount(0)
+  for (const width of [768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 1000 })
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const button = page.getByRole('button', { name: '시험 시작' })
@@ -25,6 +88,35 @@ test('시험 목록은 작은 화면에서도 넘치지 않고 검색과 시작 
   await expect(page.getByRole('dialog')).not.toBeVisible()
 })
 
+test('모바일에서는 응시기록만 접근할 수 있다', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 })
+  await page.goto('/')
+
+  await expect(page).toHaveURL('/history')
+  await expect(page.getByRole('heading', { name: '응시기록', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '시험 연습' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '문항 관리' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Nacho, 응시기록' })).toBeVisible()
+
+  await page.goto('/attempts/mobile-blocked-attempt')
+  await expect(page).toHaveURL('/history')
+  await page.goto('/admin')
+  await expect(page).toHaveURL('/history')
+})
+
+test('관리 메뉴는 관리자 계정에만 표시한다', async ({ page }) => {
+  await page.unroute('**/api/auth/me')
+  await page.route('**/api/auth/me', route => route.fulfill({ json: {
+    id: '00000000-0000-0000-0000-000000000200',
+    email: 'admin@example.com', displayName: '관리자', avatarUrl: null, admin: true,
+  } }))
+  await page.route('**/api/exams', route => route.fulfill({ json: [] }))
+
+  await page.goto('/')
+  await expect(page.getByRole('navigation').getByRole('link', { name: '문항 관리' })).toBeVisible()
+  await expect(page.locator('.exam-library-empty').getByRole('link', { name: '문항 관리' })).toBeVisible()
+})
+
 test('불러오기 실패와 빈 목록을 구분한다', async ({ page }) => {
   await page.route('**/api/exams', route => route.fulfill({ status: 503, json: { message: '시험 목록을 불러오지 못했습니다.' } }))
   await page.goto('/')
@@ -32,6 +124,141 @@ test('불러오기 실패와 빈 목록을 구분한다', async ({ page }) => {
   await page.route('**/api/exams', route => route.fulfill({ json: [] }))
   await page.getByRole('button', { name: '다시 불러오기' }).click()
   await expect(page.getByRole('heading', { name: '등록된 시험이 없습니다.' })).toBeVisible()
+  await expect(page.getByText('응시 가능한 시험이 등록될 때까지 기다려주세요.')).toBeVisible()
+  await expect(page.getByRole('link', { name: '문항 관리' })).toHaveCount(0)
+})
+
+test('응시기록은 서버의 제출 상태를 반영해 결과 보기로 연결한다', async ({ page }) => {
+  const id = '00000000-0000-0000-0000-000000000009'
+  const activeId = '00000000-0000-0000-0000-000000000012'
+  await page.addInitScript(({ id, activeId }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
+    { id, token: 'b'.repeat(64), title: '기록 테스트 시험', createdAt: '2026-09-18T08:00:00.000Z', submitted: false },
+    { id: activeId, token: 'e'.repeat(64), title: '미제출 시험', createdAt: '2026-09-18T09:00:00.000Z', submitted: false },
+  ])), { id, activeId })
+  await page.route('**/api/exams', route => route.fulfill({ json: [exam] }))
+  await page.route(`**/api/attempts/${id}/status`, route => route.fulfill({ json: {
+    id, submittedAt: '2026-09-18T08:30:00.000Z', score: 72,
+  } }))
+  await page.route(`**/api/attempts/${activeId}/status`, route => route.fulfill({ json: {
+    id: activeId, submittedAt: null, score: null,
+  } }))
+
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '최근 응시' })).toHaveCount(0)
+  await page.getByRole('link', { name: '응시기록', exact: true }).click()
+  await expect(page).toHaveURL('/history')
+  await expect(page.getByRole('heading', { name: '응시기록' })).toBeVisible()
+  await expect(page.getByText('기록 테스트 시험')).toBeVisible()
+  await expect(page.getByText('결과 보기')).toBeVisible()
+  await expect(page.getByRole('link', { name: '결과 보기' })).toHaveAttribute('href', `/results/${id}`)
+  await expect(page.getByText('미제출 시험')).toBeVisible()
+  await expect(page.getByText('결과 없음')).toBeVisible()
+  await expect(page.locator(`a[href="/attempts/${activeId}"]`)).toHaveCount(0)
+})
+
+test('최종 제출은 남은 시간과 관계없이 서버에서 시험을 종료한다', async ({ page }) => {
+  const id = '00000000-0000-0000-0000-000000000011'
+  const block = (html: string) => ({ html, text: '', formulas: [] })
+  const question = {
+    id: 'final-question', number: 81, selected: [], flagged: false, multiple: false,
+    content: { question: block('<p>최종 제출 테스트 문제입니다.</p>'), passage: block(''), choices: [
+      { number: 1, content: block('첫 번째 보기') }, { number: 2, content: block('두 번째 보기') },
+    ] },
+  }
+  const submittedAt = '2026-09-21T05:00:00.000Z'
+  const result = { id, title: '최종 제출 테스트', score: 0, total: 1, submittedAt, questions: [] }
+  let submitCalled = false
+
+  await page.addInitScript(({ id }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
+    { id, token: 'd'.repeat(64), title: '최종 제출 테스트', createdAt: new Date().toISOString(), submitted: false },
+  ])), { id })
+  await page.route(`**/api/attempts/${id}`, route => route.fulfill({ json: {
+    id, examId: exam.id, title: '최종 제출 테스트', serverTime: new Date().toISOString(), startedAt: new Date().toISOString(),
+    deadlineAt: new Date(Date.now() + 3_600_000).toISOString(), sectionStartedAt: new Date().toISOString(),
+    sectionDeadlineAt: new Date(Date.now() + 800_000).toISOString(), sectionDurationMinutes: 15,
+    currentSection: 5, currentSectionName: '수열추리', totalQuestions: 100, answeredCount: 0,
+    submittedAt: null, score: null, sections: [
+      { number: 5, key: 'sequence-reasoning', name: '수열추리', firstQuestion: 81, lastQuestion: 100, questionCount: 1, answeredCount: 0, status: 'current' },
+    ], questions: [question],
+  } }))
+  await page.route(`**/api/attempts/${id}/submit`, route => {
+    submitCalled = true
+    return route.fulfill({ json: result })
+  })
+  await page.route(`**/api/attempts/${id}/result`, route => route.fulfill({ json: result }))
+
+  await page.goto(`/attempts/${id}`)
+  await expect(page.getByRole('timer')).not.toContainText('00:00')
+  await page.getByRole('button', { name: '수열추리 시험 제출', exact: true }).click()
+  await page.getByRole('button', { name: '시험 제출 확인', exact: true }).click()
+  await page.getByRole('button', { name: '최종 제출', exact: true }).click()
+  await expect.poll(() => submitCalled).toBe(true)
+  await expect(page).toHaveURL(`/results/${id}`)
+  await expect(page.getByRole('region', { name: '채점 결과' })).toBeVisible()
+  await expect.poll(() => page.evaluate(({ id }) => {
+    const records = JSON.parse(localStorage.getItem('skct.attempts.v1') ?? '[]') as Array<{ id: string; submitted: boolean }>
+    return records.find(record => record.id === id)?.submitted
+  }, { id })).toBe(true)
+  await page.getByRole('link', { name: '응시기록', exact: true }).click()
+  await expect(page).toHaveURL('/history')
+  await expect(page.getByText('결과 보기')).toBeVisible()
+  await expect(page.locator(`a[href="/attempts/${id}"]`)).toHaveCount(0)
+})
+
+test('응시 결과를 다섯 영역으로 구분하고 선택한 오답 풀이를 표시한다', async ({ page }) => {
+  const id = '00000000-0000-0000-0000-000000000010'
+  const block = (html: string) => ({ html, text: '', formulas: [] })
+  const questions = Array.from({ length: 100 }, (_, index) => {
+    const number = index + 1
+    const correct = number % 2 === 1
+    return {
+      id: `review-${number}`, number, correct,
+      selected: correct ? [2] : number === 2 ? [1] : [], answers: [2],
+      content: {
+        passage: block(''), question: block(`<p>${number}번 복습 문제입니다.</p>`),
+        choices: [1, 2, 3, 4, 5].map(choice => ({ number: choice, content: block(`${choice}번 선택지`) })),
+      },
+      explanation: block(`<p>${number}번 문제 해설입니다.</p>`), tips: block(''),
+    }
+  })
+  await page.addInitScript(({ id }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
+    { id, token: 'c'.repeat(64), title: '결과 테스트 시험', createdAt: '2026-09-21T08:00:00.000Z', submitted: true },
+  ])), { id })
+  await page.route(`**/api/attempts/${id}/result`, route => route.fulfill({ json: {
+    id, title: '결과 테스트 시험', score: 50, total: 100, submittedAt: '2026-09-21T09:15:00.000Z', questions,
+  } }))
+
+  await page.goto(`/results/${id}`)
+  const resultTable = page.getByRole('table', { name: '영역별 문항 결과' })
+  await expect(resultTable.getByRole('row')).toHaveCount(6)
+  for (const section of ['언어이해', '자료해석', '창의수리', '언어추리', '수열추리']) {
+    await expect(resultTable.getByRole('rowheader').filter({ hasText: section })).toBeVisible()
+  }
+  await expect(resultTable.getByRole('rowheader').first()).toHaveText('언어이해')
+  await expect(resultTable.getByText('1–20')).toHaveCount(0)
+  await expect(resultTable.getByRole('row').nth(1)).toContainText('정답 10')
+  await expect(resultTable.getByRole('row').nth(1)).toContainText('오답 10')
+  await expect(page.locator('.result-question-number.correct', { hasText: '1' }).first()).toBeVisible()
+  const incorrectQuestion = page.getByRole('button', { name: '2번 오답', exact: true })
+  await incorrectQuestion.hover()
+  await expect.poll(() => incorrectQuestion.evaluate((element) => {
+    const colorProbe = document.createElement('div')
+    colorProbe.style.backgroundColor = 'var(--color-error)'
+    document.body.append(colorProbe)
+    const expected = getComputedStyle(colorProbe).backgroundColor
+    const actual = getComputedStyle(element).backgroundColor
+    colorProbe.remove()
+    return actual === expected
+  })).toBe(true)
+  await incorrectQuestion.click()
+  const review = page.getByRole('region', { name: '풀이 돌아보기' })
+  await expect(review.getByRole('heading', { name: '2번 문제' })).toBeVisible()
+  await expect(review).toContainText('내 답 1 · 정답 2')
+  await expect(review).toContainText('2번 문제 해설입니다.')
+  for (const width of [320, 768, 1440]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
 })
 
 test('실제 PostgreSQL 문항으로 시작·저장·재접속·제출·복습한다', async ({ page }) => {
@@ -50,15 +277,13 @@ test('실제 PostgreSQL 문항으로 시작·저장·재접속·제출·복습�
   await expect(page.locator('.exam-choices input').first()).toBeChecked()
   await page.getByRole('button', { name: '검토 문항 표시' }).click()
   await expect(page.locator('.question-meta [role="status"]')).toContainText('답안이 저장되었습니다.')
-  for (const width of [320, 375, 414, 768, 1440]) {
+  for (const width of [768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 1000 })
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
   const images = page.locator('.exam-question-panel img')
   if (await images.count()) await expect.poll(() => images.first().evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
   await page.screenshot({ path: '/private/tmp/skct-attempt-desktop.png', fullPage: true })
-  await page.setViewportSize({ width: 375, height: 900 })
-  await page.screenshot({ path: '/private/tmp/skct-attempt-mobile.png', fullPage: true })
   for (const section of ['언어이해', '자료해석', '창의수리', '언어추리']) {
     await page.getByRole('button', { name: `${section} 영역 제출`, exact: true }).click()
     await page.getByRole('button', { name: '영역 제출', exact: true }).click()
@@ -68,9 +293,11 @@ test('실제 PostgreSQL 문항으로 시작·저장·재접속·제출·복습�
   await page.getByRole('button', { name: '최종 제출', exact: true }).click()
   await expect(page).toHaveURL(/\/results\//)
   await expect(page.getByRole('region', { name: '채점 결과' })).toBeVisible()
-  await page.getByLabel('오답만 보기').uncheck()
-  await page.locator('summary').first().click()
-  await expect(page.getByRole('heading', { name: '해설', exact: true }).first()).toBeVisible()
+  const wrongQuestion = page.locator('.result-question-number.incorrect').first()
+  if (await wrongQuestion.count()) {
+    await wrongQuestion.click()
+    await expect(page.getByRole('heading', { name: '해설', exact: true })).toBeVisible()
+  }
 })
 
 test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한다', async ({ page }) => {
@@ -107,12 +334,63 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
   await expect(page.getByRole('heading', { name: '문제 1번', exact: true })).toBeVisible()
   await expect(page.getByText('OMR 답안지')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '이전 문제' })).toHaveCount(0)
-  for (const width of [320, 375, 414, 768, 1440]) {
+  const memo = page.getByLabel('메모 내용')
+  await memo.fill('1번 문제 풀이 메모')
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), `skct.attempt.${id}.memo`)).toBe('1번 문제 풀이 메모')
+  await page.reload()
+  await expect(memo).toHaveValue('1번 문제 풀이 메모')
+  await page.locator('#memo-panel').getByRole('button', { name: '초기화', exact: true }).click()
+  await expect(memo).toHaveValue('')
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), `skct.attempt.${id}.memo`)).toBeNull()
+
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.getByRole('tab', { name: '그림판' }).click()
+  await page.getByRole('button', { name: '파란색' }).click()
+  await expect(page.getByRole('button', { name: '파란색' })).toHaveAttribute('aria-pressed', 'true')
+  const canvas = page.getByLabel('그림판 캔버스')
+  const canvasBox = await canvas.boundingBox()
+  expect(canvasBox).not.toBeNull()
+  if (canvasBox) {
+    await page.mouse.move(canvasBox.x + 20, canvasBox.y + 20)
+    await page.mouse.down()
+    await page.mouse.move(canvasBox.x + 80, canvasBox.y + 60, { steps: 4 })
+    await page.mouse.up()
+  }
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), `skct.attempt.${id}.drawing`)).not.toBeNull()
+  await page.reload()
+  await page.getByRole('tab', { name: '그림판' }).click()
+  await expect.poll(() => canvas.evaluate(element => {
+    const canvasElement = element as HTMLCanvasElement
+    const pixels = canvasElement.getContext('2d')?.getImageData(0, 0, canvasElement.width, canvasElement.height).data
+    return pixels ? pixels.some((value, index) => index % 4 === 3 && value > 0) : false
+  })).toBe(true)
+  await page.locator('#drawing-panel').getByRole('button', { name: '초기화', exact: true }).click()
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), `skct.attempt.${id}.drawing`)).toBeNull()
+
+  const calculatorOutput = page.getByRole('status', { name: '계산기 결과' })
+  await page.keyboard.type('12.5+2.5')
+  await page.keyboard.press('Enter')
+  await expect(calculatorOutput).toHaveText('15')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Escape')
+  await expect(calculatorOutput).toHaveText('15')
+  await page.getByRole('button', { name: '계산기 전체 삭제' }).click()
+  await expect(calculatorOutput).toHaveText('0')
+
+  await page.evaluate(() => {
+    for (const [key, code] of [['7', 'Numpad7'], ['*', 'NumpadMultiply'], ['6', 'Numpad6'], ['Enter', 'NumpadEnter']]) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true }))
+    }
+  })
+  await expect(calculatorOutput).toHaveText('42')
+  await page.getByRole('button', { name: '계산기 전체 삭제' }).click()
+  for (const key of ['9', '÷', '3', '=']) await page.getByRole('button', { name: key, exact: true }).click()
+  await expect(calculatorOutput).toHaveText('3')
+
+  for (const width of [768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 1000 })
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
-  await page.setViewportSize({ width: 375, height: 900 })
-  await page.screenshot({ path: '/private/tmp/skct-attempt-mock-mobile.png', fullPage: true })
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.screenshot({ path: '/private/tmp/skct-attempt-mock.png', fullPage: true })
   await page.locator('.exam-choice').first().click()
@@ -120,7 +398,7 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
   await expect(page.getByRole('radio').first()).not.toBeChecked()
   await page.route(`**/api/attempts/${id}/answers/question`, route => route.fulfill({ status: 204 }))
   await page.locator('.exam-choice').first().click()
-  await expect(page.locator('.question-meta [role="status"]')).toContainText('답안이 저장되었습니다.')
+  await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(page.getByRole('radio').first()).toBeChecked()
   await page.getByRole('button', { name: '다음 문제', exact: false }).click()
   await expect(page.getByRole('heading', { name: '문제 2번', exact: true })).toBeVisible()

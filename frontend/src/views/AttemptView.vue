@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { api, ApiError, errorMessage } from '../api'
 import { markSubmitted, tokenHeader } from '../sessions'
-import type { Attempt, Question } from '../types'
+import type { Attempt, Question, Result } from '../types'
 import ContentBlock from '../components/ContentBlock.vue'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Progress } from '@/components/ui/progress'
 
 const route = useRoute()
 const router = useRouter()
@@ -16,10 +20,27 @@ const saving = ref(false)
 const transitioning = ref(false)
 const submitting = ref(false)
 const error = ref('')
-const status = ref('선택한 답안은 자동 저장됩니다.')
 const remaining = ref(0)
 const fontScale = ref(100)
 const toolTab = ref<'memo' | 'drawing'>('memo')
+const memoKey = `skct.attempt.${id}.memo`
+const drawingKey = `skct.attempt.${id}.drawing`
+const memo = ref(localStorage.getItem(memoKey) ?? '')
+const drawingCanvas = ref<HTMLCanvasElement>()
+const drawingColors = [
+  { key: 'black', label: '검은색', token: '--color-exam-ink' },
+  { key: 'blue', label: '파란색', token: '--color-drawing-blue' },
+  { key: 'red', label: '빨간색', token: '--color-exam-accent' },
+  { key: 'green', label: '초록색', token: '--color-drawing-green' },
+] as const
+const drawingColor = ref<(typeof drawingColors)[number]['key']>('black')
+type CalculatorOperator = '+' | '−' | '×' | '÷'
+const calculatorKeys = ['C', '±', '÷', '×', '7', '8', '9', '−', '4', '5', '6', '+', '1', '2', '3', '=', '0', '.']
+const calculatorDisplay = ref('0')
+let calculatorAccumulator: number | null = null
+let calculatorOperator: CalculatorOperator | null = null
+let calculatorAwaitingOperand = false
+let calculatorHasError = false
 const sectionDialog = ref<HTMLDialogElement>()
 const submitDialog = ref<HTMLDialogElement>()
 const question = computed(() => attempt.value?.questions[index.value])
@@ -34,6 +55,235 @@ let interval: ReturnType<typeof setInterval> | undefined
 let serverAtLoad = 0
 let performanceAtLoad = 0
 let transitionCheckedForSection = 0
+let drawing = false
+let drawingObserver: ResizeObserver | undefined
+let drawingRestored = false
+let drawingInitialized = false
+
+function canvasContext() {
+  return drawingCanvas.value?.getContext('2d') ?? undefined
+}
+
+function clearCanvasPixels() {
+  const canvas = drawingCanvas.value
+  const context = canvasContext()
+  if (!canvas || !context) return
+  context.save()
+  context.setTransform(1, 0, 0, 1, 0, 0)
+  context.clearRect(0, 0, canvas.width, canvas.height)
+  context.restore()
+}
+
+function restoreDrawing() {
+  if (drawingRestored) return
+  drawingRestored = true
+  const saved = localStorage.getItem(drawingKey)
+  const canvas = drawingCanvas.value
+  const context = canvasContext()
+  if (!saved || !canvas || !context) return
+  const image = new Image()
+  image.onload = () => context.drawImage(image, 0, 0, canvas.clientWidth, canvas.clientHeight)
+  image.src = saved
+}
+
+function resizeDrawingCanvas() {
+  const canvas = drawingCanvas.value
+  if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return
+  const snapshot = drawingInitialized ? document.createElement('canvas') : undefined
+  if (snapshot) {
+    snapshot.width = canvas.width
+    snapshot.height = canvas.height
+    snapshot.getContext('2d')?.drawImage(canvas, 0, 0)
+  }
+  const ratio = window.devicePixelRatio || 1
+  canvas.width = Math.round(canvas.clientWidth * ratio)
+  canvas.height = Math.round(canvas.clientHeight * ratio)
+  const context = canvasContext()
+  if (!context) return
+  context.setTransform(ratio, 0, 0, ratio, 0, 0)
+  context.lineCap = 'round'
+  context.lineJoin = 'round'
+  if (snapshot?.width && snapshot.height) {
+    context.drawImage(snapshot, 0, 0, snapshot.width, snapshot.height, 0, 0, canvas.clientWidth, canvas.clientHeight)
+  } else {
+    restoreDrawing()
+  }
+  drawingInitialized = true
+}
+
+function initializeDrawingCanvas() {
+  const canvas = drawingCanvas.value
+  if (!canvas) return
+  drawingObserver?.disconnect()
+  resizeDrawingCanvas()
+  drawingObserver = new ResizeObserver(resizeDrawingCanvas)
+  drawingObserver.observe(canvas)
+}
+
+function drawingPoint(event: PointerEvent) {
+  const rect = drawingCanvas.value?.getBoundingClientRect()
+  return rect ? { x: event.clientX - rect.left, y: event.clientY - rect.top } : { x: 0, y: 0 }
+}
+
+function startDrawing(event: PointerEvent) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  const canvas = drawingCanvas.value
+  const context = canvasContext()
+  if (!canvas || !context) return
+  const color = drawingColors.find(item => item.key === drawingColor.value) ?? drawingColors[0]
+  context.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue(color.token).trim()
+  context.lineWidth = 2.5
+  const point = drawingPoint(event)
+  context.beginPath()
+  context.moveTo(point.x, point.y)
+  drawing = true
+  canvas.setPointerCapture(event.pointerId)
+}
+
+function draw(event: PointerEvent) {
+  if (!drawing) return
+  const context = canvasContext()
+  if (!context) return
+  const point = drawingPoint(event)
+  context.lineTo(point.x, point.y)
+  context.stroke()
+}
+
+function saveDrawing() {
+  const canvas = drawingCanvas.value
+  if (!canvas) return
+  try { localStorage.setItem(drawingKey, canvas.toDataURL('image/png')) } catch { /* local drawing remains available for this tab */ }
+}
+
+function stopDrawing(event?: PointerEvent) {
+  if (!drawing) return
+  drawing = false
+  if (event && drawingCanvas.value?.hasPointerCapture(event.pointerId)) drawingCanvas.value.releasePointerCapture(event.pointerId)
+  saveDrawing()
+}
+
+function clearMemo() {
+  memo.value = ''
+  localStorage.removeItem(memoKey)
+}
+
+function clearDrawing() {
+  drawing = false
+  clearCanvasPixels()
+  localStorage.removeItem(drawingKey)
+}
+
+function clearCalculator() {
+  calculatorDisplay.value = '0'
+  calculatorAccumulator = null
+  calculatorOperator = null
+  calculatorAwaitingOperand = false
+  calculatorHasError = false
+}
+
+function calculatorNumber() {
+  return Number(calculatorDisplay.value)
+}
+
+function formatCalculatorResult(value: number) {
+  if (!Number.isFinite(value)) return '오류'
+  if (Object.is(value, -0)) return '0'
+  return Number.parseFloat(value.toPrecision(12)).toString()
+}
+
+function calculateValues(left: number, right: number, operator: CalculatorOperator) {
+  if (operator === '+') return left + right
+  if (operator === '−') return left - right
+  if (operator === '×') return left * right
+  return right === 0 ? Number.NaN : left / right
+}
+
+function showCalculatorResult(value: number) {
+  const formatted = formatCalculatorResult(value)
+  calculatorDisplay.value = formatted
+  calculatorHasError = formatted === '오류'
+  return !calculatorHasError
+}
+
+function inputCalculatorDigit(digit: string) {
+  if (calculatorHasError) clearCalculator()
+  if (calculatorAwaitingOperand || calculatorDisplay.value === '0') {
+    calculatorDisplay.value = digit
+    calculatorAwaitingOperand = false
+  } else if (calculatorDisplay.value === '-0') {
+    calculatorDisplay.value = `-${digit}`
+  } else if (calculatorDisplay.value.replace(/[-.]/g, '').length < 12) {
+    calculatorDisplay.value += digit
+  }
+}
+
+function inputCalculatorDecimal() {
+  if (calculatorHasError) clearCalculator()
+  if (calculatorAwaitingOperand) {
+    calculatorDisplay.value = '0.'
+    calculatorAwaitingOperand = false
+  } else if (!calculatorDisplay.value.includes('.')) {
+    calculatorDisplay.value += '.'
+  }
+}
+
+function chooseCalculatorOperator(nextOperator: CalculatorOperator) {
+  if (calculatorHasError) return
+  const current = calculatorNumber()
+  if (calculatorAccumulator !== null && calculatorOperator && !calculatorAwaitingOperand) {
+    const result = calculateValues(calculatorAccumulator, current, calculatorOperator)
+    if (!showCalculatorResult(result)) return
+    calculatorAccumulator = result
+  } else if (calculatorAccumulator === null) {
+    calculatorAccumulator = current
+  }
+  calculatorOperator = nextOperator
+  calculatorAwaitingOperand = true
+}
+
+function calculateCalculatorResult() {
+  if (calculatorHasError || calculatorAccumulator === null || !calculatorOperator) return
+  const result = calculateValues(calculatorAccumulator, calculatorNumber(), calculatorOperator)
+  if (showCalculatorResult(result)) calculatorAccumulator = result
+  else calculatorAccumulator = null
+  calculatorOperator = null
+  calculatorAwaitingOperand = true
+}
+
+function toggleCalculatorSign() {
+  if (calculatorHasError) return
+  if (calculatorAwaitingOperand) {
+    calculatorDisplay.value = '-0'
+    calculatorAwaitingOperand = false
+  } else if (calculatorDisplay.value !== '0') {
+    calculatorDisplay.value = calculatorDisplay.value.startsWith('-') ? calculatorDisplay.value.slice(1) : `-${calculatorDisplay.value}`
+  }
+}
+
+function pressCalculatorKey(key: string) {
+  if (/^\d$/.test(key)) inputCalculatorDigit(key)
+  else if (key === '.') inputCalculatorDecimal()
+  else if (key === 'C') clearCalculator()
+  else if (key === '±') toggleCalculatorSign()
+  else if (key === '=') calculateCalculatorResult()
+  else if (['+', '−', '×', '÷'].includes(key)) chooseCalculatorOperator(key as CalculatorOperator)
+}
+
+function onCalculatorKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' || event.key === 'Backspace') return
+  const target = event.target
+  if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return
+  const numpadKeys: Record<string, string> = {
+    NumpadAdd: '+', NumpadSubtract: '−', NumpadMultiply: '×', NumpadDivide: '÷', NumpadDecimal: '.', NumpadEnter: '=', NumpadEqual: '=',
+  }
+  const key = (/^Numpad\d$/.test(event.code) ? event.code.at(-1) : undefined)
+    ?? numpadKeys[event.code]
+    ?? (/^\d$/.test(event.key) ? event.key : undefined)
+    ?? ({ '+': '+', '-': '−', '*': '×', '/': '÷', '.': '.', '=': '=', Enter: '=' }[event.key])
+  if (!key) return
+  event.preventDefault()
+  pressCalculatorKey(key)
+}
 
 function positionKey(sectionNumber: number) {
   return `skct.attempt.${id}.section.${sectionNumber}.position`
@@ -74,7 +324,6 @@ async function save(q: Question, selected: number[], flagged = q.flagged) {
   q.flagged = flagged
   saving.value = true
   error.value = ''
-  status.value = '답안 저장 중…'
   try {
     await api<void>(`/attempts/${id}/answers/${q.id}`, {
       method: 'PUT', headers: tokenHeader(id), body: JSON.stringify({ selected, flagged }),
@@ -85,11 +334,9 @@ async function save(q: Question, selected: number[], flagged = q.flagged) {
       const activeSection = attempt.value.sections.find(item => item.number === attempt.value?.currentSection)
       if (activeSection) activeSection.answeredCount += delta
     }
-    status.value = '답안이 저장되었습니다.'
   } catch (e) {
     q.selected = previous.selected
     q.flagged = previous.flagged
-    status.value = '저장하지 못했습니다. 답안을 다시 선택해주세요.'
     error.value = errorMessage(e)
     if (e instanceof ApiError && e.status === 409) await load()
   } finally { saving.value = false }
@@ -121,7 +368,6 @@ async function completeSection() {
     localStorage.removeItem(positionKey(attempt.value.currentSection))
     sectionDialog.value?.close()
     await load()
-    status.value = `${attempt.value?.currentSectionName ?? '다음'} 영역이 시작되었습니다.`
   } catch (e) { error.value = errorMessage(e); sectionDialog.value?.close() }
   finally { transitioning.value = false }
 }
@@ -131,7 +377,9 @@ async function submit() {
   submitting.value = true
   error.value = ''
   try {
-    await api(`/attempts/${id}/submit`, { method: 'POST', headers: tokenHeader(id) })
+    const result = await api<Result>(`/attempts/${id}/submit`, { method: 'POST', headers: tokenHeader(id) })
+    if (!result.submittedAt) throw new Error('시험 종료 상태를 확인하지 못했습니다. 다시 시도해주세요.')
+    remaining.value = 0
     markSubmitted(id)
     submitDialog.value?.close()
     await router.replace(`/results/${id}`)
@@ -170,42 +418,52 @@ function onVisibility() {
   if (document.visibilityState === 'visible' && !saving.value && !transitioning.value && !submitting.value) void load()
 }
 
+watch(memo, value => value ? localStorage.setItem(memoKey, value) : localStorage.removeItem(memoKey))
+watch(toolTab, tab => {
+  if (tab === 'drawing') void nextTick(initializeDrawingCanvas)
+})
+
 onBeforeRouteLeave(() => !saving.value || window.confirm('답안을 저장 중입니다. 저장 완료 전에 이동할까요?'))
 onMounted(async () => {
   await load()
   interval = setInterval(tick, 500)
   window.addEventListener('beforeunload', beforeUnload)
+  window.addEventListener('keydown', onCalculatorKeydown)
   document.addEventListener('visibilitychange', onVisibility)
+  await nextTick()
+  initializeDrawingCanvas()
 })
 onBeforeUnmount(() => {
   clearInterval(interval)
+  drawingObserver?.disconnect()
   window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('keydown', onCalculatorKeydown)
   document.removeEventListener('visibilitychange', onVisibility)
 })
 </script>
 
 <template>
-  <div v-if="error" class="exam-alert" role="alert">{{ error }} <button v-if="!attempt" @click="load">다시 불러오기</button></div>
+  <div v-if="error" class="exam-alert" role="alert">{{ error }} <Button v-if="!attempt" variant="link" @click="load">다시 불러오기</Button></div>
   <p v-if="loading && !attempt" class="exam-loading" role="status">시험을 불러오고 있습니다…</p>
-  <div v-else-if="attempt" class="exam-console">
+  <div v-else-if="attempt" class="exam-console" :class="{ 'is-saving': saving }">
     <header class="exam-topbar">
-      <div class="exam-identity"><span class="exam-badge">ONLINE EXAM</span><h1>{{ attempt.title }}</h1></div>
+      <div class="exam-identity"><Badge class="exam-badge">실전 모의고사</Badge><h1>{{ attempt.title }}</h1></div>
       <div class="exam-progress" aria-label="전체 진행률">
         <span>진행률: {{ attempt.answeredCount }}/{{ attempt.totalQuestions }} 문항 ({{ progress }}%)</span>
-        <progress :value="attempt.answeredCount" :max="attempt.totalQuestions"></progress>
+        <Progress :model-value="progress" />
       </div>
       <div class="exam-top-actions">
         <div class="topbar-timer" :class="{ urgent: remaining < 300 }" role="timer" aria-label="현재 영역 남은 시간"><span>{{ attempt.currentSectionName }}</span><strong>{{ timeLabel }}</strong></div>
-        <button class="section-submit" :aria-label="`${attempt.currentSectionName} ${isFinalSection ? '시험 제출' : '영역 제출'}`" :disabled="saving || transitioning || submitting" @click="sectionDialog?.showModal()">{{ isFinalSection ? '시험 제출' : '영역 제출' }}</button>
+        <Button class="section-submit" :aria-label="`${attempt.currentSectionName} ${isFinalSection ? '시험 제출' : '영역 제출'}`" :disabled="saving || transitioning || submitting" @click="sectionDialog?.showModal()">{{ isFinalSection ? '시험 제출' : '영역 제출' }}</Button>
       </div>
     </header>
 
     <div v-if="loading" class="section-refresh" role="status">영역을 전환하고 있습니다…</div>
     <div v-else-if="question" class="exam-workspace">
-      <section class="exam-question-panel" aria-labelledby="question-heading" :style="{ '--question-scale': `${fontScale}%` }">
+      <Card as="section" class="exam-question-panel gap-0 py-0" aria-labelledby="question-heading" :style="{ '--question-scale': `${fontScale}%` }">
         <header class="question-panel-head">
           <div><span>{{ attempt.currentSectionName }}</span><h2 id="question-heading">문제 {{ question.number }}번</h2></div>
-          <div class="font-controls" aria-label="문제 글자 크기"><span>글자 크기</span><button :disabled="fontScale === 90" aria-label="글자 작게" @click="changeFont(-10)">−</button><button :disabled="fontScale === 120" aria-label="글자 크게" @click="changeFont(10)">＋</button></div>
+          <div class="font-controls" aria-label="문제 글자 크기"><span>글자 크기</span><Button variant="outline" size="icon" :disabled="fontScale === 90" aria-label="글자 작게" @click="changeFont(-10)">−</Button><Button variant="outline" size="icon" :disabled="fontScale === 120" aria-label="글자 크게" @click="changeFont(10)">＋</Button></div>
         </header>
 
         <div class="question-scroll">
@@ -218,39 +476,53 @@ onBeforeUnmount(() => {
               <span class="exam-choice-number">{{ choice.number }}</span><ContentBlock :block="choice.content" />
             </label>
           </fieldset>
-          <div class="question-meta"><button :aria-pressed="question.flagged" :disabled="saving || transitioning" @click="save(question, question.selected, !question.flagged)">{{ question.flagged ? '검토 표시 해제' : '검토 문항 표시' }}</button><span role="status">{{ status }}</span></div>
         </div>
 
         <footer class="question-footer">
           <span><strong>{{ localQuestionNumber }}</strong> / {{ attempt.questions.length }} 문항</span>
-          <button class="exam-button primary" :disabled="saving || transitioning" @click="nextQuestion">{{ index === attempt.questions.length - 1 ? '영역 마치기' : '다음 문제' }} <span aria-hidden="true">→</span></button>
+          <Button class="exam-button primary" :disabled="saving || transitioning" @click="nextQuestion">{{ index === attempt.questions.length - 1 ? '영역 마치기' : '다음 문제' }} <span aria-hidden="true">→</span></Button>
         </footer>
-      </section>
+      </Card>
 
       <aside class="exam-tools" aria-label="시험 보조 도구">
-        <section class="scratch-panel">
-          <header><h2>메모장 / 그림판</h2><span>기능 준비 중</span></header>
-          <div class="tool-tabs" role="tablist" aria-label="보조 도구 선택"><button role="tab" :aria-selected="toolTab === 'memo'" @click="toolTab = 'memo'">메모장</button><button role="tab" :aria-selected="toolTab === 'drawing'" @click="toolTab = 'drawing'">그림판</button></div>
-          <div class="scratch-placeholder" role="tabpanel"><p v-if="toolTab === 'memo'">문제 풀이 메모 기능은 추후 제공됩니다.</p><p v-else>자유롭게 그리는 그림판 기능은 추후 제공됩니다.</p></div>
-        </section>
-        <section class="calculator-panel" aria-label="보조 계산기">
-          <header><h2>보조 계산기</h2><span>기능 준비 중</span></header>
-          <output>0</output>
-          <div class="calculator-keys" aria-hidden="true">
-            <button v-for="key in ['C', '±', '÷', '×', '7', '8', '9', '−', '4', '5', '6', '+', '1', '2', '3', '=', '0', '.']" :key="key" type="button" tabindex="-1">{{ key }}</button>
+        <Card as="section" class="scratch-panel gap-0 py-0">
+          <header><h2>메모장 / 그림판</h2></header>
+          <div class="tool-tabs" role="tablist" aria-label="보조 도구 선택">
+            <Button id="memo-tab" type="button" variant="outline" role="tab" :aria-selected="toolTab === 'memo'" aria-controls="memo-panel" @click="toolTab = 'memo'">메모장</Button>
+            <Button id="drawing-tab" type="button" variant="outline" role="tab" :aria-selected="toolTab === 'drawing'" aria-controls="drawing-panel" @click="toolTab = 'drawing'">그림판</Button>
           </div>
-        </section>
+          <div v-show="toolTab === 'memo'" id="memo-panel" class="scratch-tool" role="tabpanel" aria-labelledby="memo-tab">
+            <div class="scratch-toolbar"><span>{{ memo.length.toLocaleString('ko-KR') }}자</span><Button type="button" variant="destructive" size="sm" :disabled="!memo" @click="clearMemo">초기화</Button></div>
+            <textarea v-model="memo" class="memo-editor" aria-label="메모 내용" placeholder="문제 풀이 메모를 입력하세요." spellcheck="false" />
+          </div>
+          <div v-show="toolTab === 'drawing'" id="drawing-panel" class="scratch-tool" role="tabpanel" aria-labelledby="drawing-tab">
+            <div class="scratch-toolbar">
+              <div class="drawing-colors" role="group" aria-label="그림판 색상">
+                <button v-for="color in drawingColors" :key="color.key" type="button" class="color-swatch" :style="{ '--swatch-color': `var(${color.token})` }" :aria-label="color.label" :aria-pressed="drawingColor === color.key" @click="drawingColor = color.key"><span aria-hidden="true" /></button>
+              </div>
+              <Button type="button" variant="outline" size="sm" @click="clearDrawing">초기화</Button>
+            </div>
+            <canvas ref="drawingCanvas" class="drawing-canvas" aria-label="그림판 캔버스" @pointerdown.prevent="startDrawing" @pointermove.prevent="draw" @pointerup.prevent="stopDrawing" @pointercancel="stopDrawing" @lostpointercapture="stopDrawing" />
+          </div>
+        </Card>
+        <Card as="section" class="calculator-panel gap-0 py-0" aria-label="계산기">
+          <header><h2>계산기</h2></header>
+          <output aria-live="polite" aria-label="계산기 결과">{{ calculatorDisplay }}</output>
+          <div class="calculator-keys" aria-label="계산기 키패드">
+            <button v-for="key in calculatorKeys" :key="key" type="button" :class="{ 'calculator-equals': key === '=' }" :aria-label="key === 'C' ? '계산기 전체 삭제' : key" @click="pressCalculatorKey(key)">{{ key }}</button>
+          </div>
+        </Card>
       </aside>
     </div>
 
     <dialog ref="sectionDialog" @cancel="event => { if (transitioning) event.preventDefault() }">
       <h2>{{ isFinalSection ? '시험을 제출할까요?' : `${attempt.currentSectionName} 영역을 제출할까요?` }}</h2>
       <p>{{ sectionUnanswered }}문항이 미응답 상태입니다. 영역을 제출하면 남은 시간은 다음 영역으로 이월되지 않으며, 이전 영역으로 돌아갈 수 없습니다.</p>
-      <div class="actions"><button :disabled="transitioning" @click="sectionDialog?.close()">계속 풀기</button><button class="button primary" :disabled="transitioning || saving" @click="completeSection">{{ transitioning ? '영역 전환 중…' : isFinalSection ? '시험 제출 확인' : '영역 제출' }}</button></div>
+      <div class="actions"><Button variant="outline" :disabled="transitioning" @click="sectionDialog?.close()">계속 풀기</Button><Button :disabled="transitioning || saving" @click="completeSection">{{ transitioning ? '영역 전환 중…' : isFinalSection ? '시험 제출 확인' : '영역 제출' }}</Button></div>
     </dialog>
 
     <dialog ref="submitDialog" @cancel="event => { if (submitting) event.preventDefault() }">
-      <h2>최종 답안을 제출할까요?</h2><p>제출 후에는 모든 영역의 답안을 수정할 수 없습니다.</p><div class="actions"><button :disabled="submitting" @click="submitDialog?.close()">계속 풀기</button><button class="button primary" :disabled="submitting || saving" @click="submit">{{ submitting ? '제출 중…' : '최종 제출' }}</button></div>
+      <h2>최종 답안을 제출할까요?</h2><p>제출 후에는 모든 영역의 답안을 수정할 수 없습니다.</p><div class="actions"><Button variant="outline" :disabled="submitting" @click="submitDialog?.close()">계속 풀기</Button><Button :disabled="submitting || saving" @click="submit">{{ submitting ? '제출 중…' : '최종 제출' }}</Button></div>
     </dialog>
   </div>
 </template>

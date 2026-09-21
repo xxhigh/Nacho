@@ -30,6 +30,11 @@ public class ExamController {
         return attempts.get(id, token);
     }
 
+    @GetMapping("/attempts/{id}/status")
+    public AttemptService.Status status(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token) {
+        return attempts.status(id, token);
+    }
+
     @PutMapping("/attempts/{id}/answers/{questionId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void save(@PathVariable UUID id, @PathVariable UUID questionId, @RequestHeader("X-Attempt-Token") String token,

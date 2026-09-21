@@ -98,12 +98,18 @@ public class ContentNormalizer {
         for (String url : localUrls) if (used.add(url)) {
             document.body().appendElement("img").attr("src", url).attr("alt", label + " 이미지");
         }
+        for (var span : document.select("span[class]")) {
+            if (span.hasClass("math-display")) span.attr("class", "math-display");
+            else if (span.hasClass("math-inline")) span.attr("class", "math-inline");
+            else span.removeAttr("class");
+        }
         // Only generated local image URLs survive. No scripts, links, styles or arbitrary remote resources.
         Safelist safe = new Safelist().addTags("p", "br", "div", "span", "strong", "b", "em", "i", "u", "s", "sub", "sup",
                 "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "img", "hr", "blockquote",
                 "math", "mrow", "mi", "mn", "mo", "msup", "msub", "mfrac", "msqrt", "mroot", "mtext", "mtable", "mtr", "mtd",
                 "semantics", "annotation", "munder", "mover", "munderover", "msubsup", "mfenced", "mspace")
                 .addAttributes("img", "src", "alt")
+                .addAttributes("span", "class")
                 .addAttributes("td", "colspan", "rowspan").addAttributes("th", "colspan", "rowspan")
                 .addAttributes("math", "display", "xmlns").addAttributes("annotation", "encoding");
         String html = Jsoup.clean(document.body().html(), "", safe, new Document.OutputSettings().prettyPrint(false));

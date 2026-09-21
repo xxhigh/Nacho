@@ -1,6 +1,6 @@
-# 차근 · 인적성 연습실
+# Nacho · 인적성 연습실
 
-Spring Boot + Vue 3(TypeScript) + PostgreSQL로 구성한 인적성 모의고사 프로젝트입니다. 기존 `question_images/`의 `source.json`과 로컬 이미지를 가져와 영역별 시험 진행, 답안 저장, 제출·채점, 해설 복습을 제공합니다. 서비스 이름은 임시안입니다.
+Spring Boot + Vue 3(TypeScript) + PostgreSQL로 구성한 Nacho 인적성 모의고사 프로젝트입니다. 기존 `question_images/`의 `source.json`과 로컬 이미지를 가져와 영역별 시험 진행, 답안 저장, 제출·채점, 해설 복습을 제공합니다.
 
 ## Docker로 실행
 
@@ -13,6 +13,24 @@ docker compose logs -f backend
 ```
 
 브라우저에서 **http://localhost:8080**에 접속합니다. 최초 실행에는 의존성 다운로드, DB 생성, 문항·이미지 가져오기가 진행되므로 시간이 걸립니다. `Question import: Report[...]` 로그로 처리 결과를 확인할 수 있습니다.
+
+### Google 로그인 설정
+
+Google Cloud Console에서 **웹 애플리케이션** OAuth 클라이언트를 만들고 승인된 리디렉션 URI에 `http://localhost:8080/login/oauth2/code/google`을 등록합니다. `.env`에서 다음 값을 설정한 뒤 컨테이너를 다시 빌드하세요.
+
+```dotenv
+GOOGLE_AUTH_ENABLED=true
+GOOGLE_CLIENT_ID=발급받은-client-id
+GOOGLE_CLIENT_SECRET=발급받은-client-secret
+GOOGLE_REDIRECT_URI=http://localhost:8080/login/oauth2/code/google
+APP_FRONTEND_URL=http://localhost:8080
+```
+
+```sh
+docker compose up --build -d
+```
+
+프런트엔드와 백엔드를 직접 실행한다면 리디렉션 URI는 `http://localhost:8081/login/oauth2/code/google`, `APP_FRONTEND_URL`은 `http://localhost:5173`으로 설정합니다. Google에 등록한 URI와 애플리케이션 값은 문자 단위로 같아야 합니다. 최초 로그인은 `users` 테이블에 계정을 만들고, 이후 로그인은 이름·이메일·프로필 이미지를 갱신합니다.
 
 - `frontend`: Vue 정적 파일과 `/api` 프록시를 제공하는 Nginx.
 - `backend`: Spring Boot API. 외부에 직접 포트를 노출하지 않습니다.
@@ -66,17 +84,21 @@ http://localhost:5173 에 접속합니다. Vite는 `/api`를 `localhost:8081`로
 
 최초 `npm install`에서 `package-lock.json`을 생성합니다. 이후에는 이 파일을 저장소에 보관하고 `npm ci`로 설치하세요. 현재 환경의 실제 검증 범위는 [검증 기록](docs/VERIFICATION.md)에 구분했습니다.
 
-| 환경변수 | 기본값 / 역할 |
-| --- | --- |
-| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/skct` |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD` | `skct`, `skct-local-dev` |
-| `QUESTION_SOURCE` | 백엔드 작업 디렉터리 기준 `../question_images` |
-| `MEDIA_ROOT` | 백엔드 작업 디렉터리 기준 `../.local/media` |
-| `STORAGE_TYPE` | `local`. 다른 구현은 아직 미제공 |
-| `IMPORT_ON_STARTUP` | 로컬 `false`, Compose `true` |
-| `ADMIN_TOKEN` | 로컬 기본 공백이면 관리자 API 비활성화 |
-| `EXAM_DURATION_MINUTES` | 시험 목록에 저장하는 전체 기준 시간 `75`. 실제 진행은 영역별 15분을 서버에서 강제 |
-| `API_PROXY_TARGET` | Vite API 대상 `http://localhost:8081` |
+| 환경변수                                   | 기본값 / 역할                                                                                                    |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                             | `jdbc:postgresql://localhost:5432/skct`                                                                          |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`       | `skct`, `skct-local-dev`                                                                                         |
+| `QUESTION_SOURCE`                          | 백엔드 작업 디렉터리 기준 `../question_images`                                                                   |
+| `MEDIA_ROOT`                               | 백엔드 작업 디렉터리 기준 `../.local/media`                                                                      |
+| `STORAGE_TYPE`                             | `local`. 다른 구현은 아직 미제공                                                                                 |
+| `IMPORT_ON_STARTUP`                        | 로컬 `false`, Compose `true`                                                                                     |
+| `ADMIN_TOKEN`                              | 로컬 기본 공백이면 관리자 API 비활성화                                                                           |
+| `EXAM_DURATION_MINUTES`                    | 시험 목록에 저장하는 전체 기준 시간 `75`. 실제 진행은 영역별 15분을 서버에서 강제                                |
+| `API_PROXY_TARGET`                         | Vite API 대상 `http://localhost:8081`                                                                            |
+| `GOOGLE_AUTH_ENABLED`                      | Google 로그인 활성화 여부. 자격 증명 설정 후 `true`                                                              |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Cloud Console의 웹 애플리케이션 OAuth 클라이언트 자격 증명                                                |
+| `GOOGLE_REDIRECT_URI`                      | Google 승인된 리디렉션 URI와 정확히 일치해야 함. Compose 기본값 `http://localhost:8080/login/oauth2/code/google` |
+| `APP_FRONTEND_URL`                         | 로그인 성공·실패 후 돌아갈 프론트엔드 주소                                                                       |
 
 재가져오기는 기존 시험의 기준 시간도 갱신합니다. 시험은 5개 영역 × 15분으로 총 75분이며, 영역 간 남은 시간은 이월되지 않습니다.
 
@@ -92,21 +114,22 @@ docs/                     구조 설명, 미결 사항, 검증 기록
 capture_question_images.py 기존 수집 스크립트
 ```
 
-| API | 역할 |
-| --- | --- |
-| `GET /api/exams` | 출제 가능 문항 수와 검수 문항 수를 포함한 시험 목록 |
-| `POST /api/exams/{id}/attempts` | 응시 생성, 응시 ID와 비밀 토큰 반환 |
-| `GET /api/attempts/{id}` | 현재 영역 문제·영역 마감 시각·전체 진행 상태 조회 |
-| `PUT /api/attempts/{id}/answers/{questionId}` | `{ "selected": [1], "flagged": false }` 저장 |
-| `POST /api/attempts/{id}/sections/{section}/complete` | 현재 영역 확정 제출 및 다음 영역 시작 |
-| `POST /api/attempts/{id}/submit` | 멱등 제출·채점 |
-| `GET /api/attempts/{id}/result` | 제출 후 정답·해설 조회 |
-| `GET /api/media/{id}` | 이미지 제공 |
-| `POST /api/admin/imports` | 서버에 마운트된 원본 재가져오기 |
-| `GET /api/admin/issues` | 검수 목록 |
-| `POST /api/admin/media` | `multipart/form-data`의 `file` 이미지 업로드 |
+| API                                                   | 역할                                                |
+| ----------------------------------------------------- | --------------------------------------------------- |
+| `GET /api/exams`                                      | 출제 가능 문항 수와 검수 문항 수를 포함한 시험 목록 |
+| `POST /api/exams/{id}/attempts`                       | 응시 생성, 응시 ID와 비밀 토큰 반환                 |
+| `GET /api/attempts/{id}`                              | 현재 영역 문제·영역 마감 시각·전체 진행 상태 조회   |
+| `GET /api/attempts/{id}/status`                       | 응시기록에서 서버의 제출 완료 여부와 점수 확인      |
+| `PUT /api/attempts/{id}/answers/{questionId}`         | `{ "selected": [1], "flagged": false }` 저장        |
+| `POST /api/attempts/{id}/sections/{section}/complete` | 현재 영역 확정 제출 및 다음 영역 시작               |
+| `POST /api/attempts/{id}/submit`                      | 멱등 제출·채점                                      |
+| `GET /api/attempts/{id}/result`                       | 제출 후 정답·해설 조회                              |
+| `GET /api/media/{id}`                                 | 이미지 제공                                         |
+| `POST /api/admin/imports`                             | 서버에 마운트된 원본 재가져오기                     |
+| `GET /api/admin/issues`                               | 검수 목록                                           |
+| `POST /api/admin/media`                               | `multipart/form-data`의 `file` 이미지 업로드        |
 
-응시 API에는 `X-Attempt-Token`, 관리자 API에는 `X-Admin-Token` 헤더가 필요합니다. 응시 토큰은 브라우저 로컬 저장소, 토큰 해시는 DB에 보관합니다. 응시 링크만으로 타인의 기록을 조회할 수 없습니다. 로그인 및 여러 기기 간 기록 동기화는 미구현입니다.
+응시 API에는 `X-Attempt-Token`, 관리자 API에는 `X-Admin-Token` 헤더가 필요합니다. 응시 토큰은 브라우저 로컬 저장소, 토큰 해시는 DB에 보관합니다. 응시 링크만으로 타인의 기록을 조회할 수 없습니다. Google 최초 로그인 시 회원 계정이 생성되며 서버 세션으로 화면 접근을 제어합니다. 기존 응시 기록을 회원에게 귀속하고 여러 기기에서 동기화하는 기능은 아직 구현되지 않았습니다.
 
 ## 검증
 
@@ -135,8 +158,16 @@ npm run test:e2e
 E2E_REAL_API=true npm run test:e2e
 ```
 
-## 이후 저장소 교체
+## Google Cloud 배포 방향
 
-`MediaStorage` 인터페이스의 `put`, `get`을 구현한 S3 어댑터를 추가하고 `STORAGE_TYPE`으로 선택하게 하면 됩니다. DB에는 공급자 URL 대신 저장소 키가 보관됩니다. 기존 객체를 같은 키로 복사하면 `/api/media/{id}`를 유지할 수 있습니다. S3 업로드, 서명 URL, 컨테이너 레지스트리 배포는 현재 구현에 포함되지 않습니다.
+운영 플랫폼은 Google Cloud로 확정했습니다. 현재 Docker 기반 구성을 다음 서비스로 이전할 예정입니다.
+
+- 프런트엔드·백엔드 컨테이너: Cloud Run
+- PostgreSQL: Cloud SQL for PostgreSQL
+- 문항 이미지: Cloud Storage
+- 컨테이너 이미지: Artifact Registry
+- OAuth 및 DB 비밀값: Secret Manager
+
+이미지 이전은 `MediaStorage` 인터페이스의 `put`, `get`을 구현한 Google Cloud Storage 어댑터를 추가하고 `STORAGE_TYPE`으로 선택합니다. DB에는 공급자 URL이 아닌 저장소 키가 보관되므로 기존 객체를 같은 키로 복사하면 `/api/media/{id}` 주소를 유지할 수 있습니다. Google Cloud 프로젝트 ID, 리전, 도메인, Cloud Run 서비스 분리 방식과 배포 파이프라인은 아직 미결입니다.
 
 추가 정책과 운영 전 남은 작업은 [DECISIONS.md](docs/DECISIONS.md), 데이터 흐름은 [ARCHITECTURE.md](docs/ARCHITECTURE.md)를 참고하세요.

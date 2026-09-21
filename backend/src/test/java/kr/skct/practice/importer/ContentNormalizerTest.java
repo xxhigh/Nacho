@@ -54,4 +54,21 @@ class ContentNormalizerTest {
         assertThat(result.issues()).contains("유효한 정답 없음");
         assertThat(result.content().question().html()).contains("<sup>2</sup>", "<mfrac>");
     }
+
+    @Test
+    void preservesOnlySupportedMathSpanClassesInChoices() throws Exception {
+        var normalizer = new ContentNormalizer(mock(MediaService.class));
+        var result = normalizer.normalize(Json.read("""
+                {"schema_version":2,"question_number":1,"complete":true,"metadata_complete":true,
+                 "question":{"html":"<p>분수를 고르세요.</p>"},
+                 "choices":[
+                   {"number":1,"html":"<p>2<span class='math-inline extra'>\\\\dfrac{3}{13}</span></p>"},
+                   {"number":2,"html":"<span class='primary'>일반 텍스트</span>"}],"answer":1}
+                """), directory, 1);
+
+        assertThat(result.content().choices().getFirst().content().html())
+                .contains("class=\"math-inline\"", "\\dfrac{3}{13}")
+                .doesNotContain("extra");
+        assertThat(result.content().choices().get(1).content().html()).doesNotContain("class=");
+    }
 }

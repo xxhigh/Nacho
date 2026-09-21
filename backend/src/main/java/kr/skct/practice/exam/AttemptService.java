@@ -37,6 +37,7 @@ public class AttemptService {
                           int sectionDurationMinutes, int currentSection, String currentSectionName,
                           int totalQuestions, int answeredCount, Instant submittedAt, Integer score,
                           List<Section> sections, List<Question> questions) {}
+    public record Status(UUID id, Instant submittedAt, Integer score) {}
     public record Review(UUID id, int number, JsonNode content, List<Integer> selected, List<Integer> answers,
                          boolean correct, JsonNode explanation, JsonNode tips) {}
     public record Result(UUID id, String title, int score, int total, Instant submittedAt, List<Review> questions) {}
@@ -133,6 +134,12 @@ public class AttemptService {
                 WHERE attempt_id = :id AND question_id = :question
                 """).param("selected", Json.write(selected.stream().sorted().toList())).param("flagged", flagged)
                 .param("id", id).param("question", questionId).update();
+    }
+
+    @Transactional
+    public Status status(UUID id, String token) {
+        State state = advanceExpiredSections(authorize(id, token));
+        return new Status(state.id(), state.submittedAt(), state.score());
     }
 
     @Transactional

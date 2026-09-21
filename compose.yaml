@@ -27,6 +27,11 @@ services:
       MEDIA_ROOT: /data/media
       IMPORT_ON_STARTUP: "true"
       EXAM_DURATION_MINUTES: ${EXAM_DURATION_MINUTES:-75}
+      GOOGLE_AUTH_ENABLED: ${GOOGLE_AUTH_ENABLED:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:8080/login/oauth2/code/google}
+      APP_FRONTEND_URL: ${APP_FRONTEND_URL:-http://localhost:8080}
     volumes:
       - ./question_images:/data/questions:ro
       - media_data:/data/media

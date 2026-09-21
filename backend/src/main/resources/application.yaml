@@ -11,6 +11,7 @@ spring:
       max-request-size: 11MB
 server:
   port: ${SERVER_PORT:8081}
+  forward-headers-strategy: framework
   error:
     include-message: never
     include-stacktrace: never
@@ -27,6 +28,13 @@ app:
   import-on-startup: ${IMPORT_ON_STARTUP:false}
   exam-duration-minutes: ${EXAM_DURATION_MINUTES:75}
   admin-token: ${ADMIN_TOKEN:}
+  auth:
+    frontend-url: ${APP_FRONTEND_URL:http://localhost:5173}
+    google:
+      enabled: ${GOOGLE_AUTH_ENABLED:false}
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:8081/login/oauth2/code/google}
   storage:
     type: ${STORAGE_TYPE:local}
     local-root: ${MEDIA_ROOT:../.local/media}

@@ -71,8 +71,8 @@ class ExamFlowIntegrationTest {
                 "{\"selected\":[99],\"flagged\":false}").statusCode()).isEqualTo(400);
         assertThat(request("PUT", "/api/attempts/" + id + "/answers/" + questionId, "X-Attempt-Token", token,
                 "{\"selected\":[1],\"flagged\":true}").statusCode()).isEqualTo(204);
-        var resumed = json(request("GET", "/api/attempts/" + id, "X-Attempt-Token", token, null));
-        assertThat(resumed.path("questions").get(0).path("selected").get(0).asInt()).isEqualTo(1);
+        var afterSave = json(request("GET", "/api/attempts/" + id, "X-Attempt-Token", token, null));
+        assertThat(afterSave.path("questions").get(0).path("selected").get(0).asInt()).isEqualTo(1);
         assertThat(request("POST", "/api/attempts/" + id + "/sections/1/complete", "X-Attempt-Token", token, "").statusCode()).isEqualTo(204);
         var secondSection = json(request("GET", "/api/attempts/" + id, "X-Attempt-Token", token, null));
         assertThat(secondSection.path("currentSectionName").asText()).isEqualTo("자료해석");
@@ -84,6 +84,11 @@ class ExamFlowIntegrationTest {
         assertThat(request("POST", "/api/admin/imports", "X-Admin-Token", "integration-admin", "").statusCode()).isEqualTo(200);
         var result = json(request("POST", "/api/attempts/" + id + "/submit", "X-Attempt-Token", token, ""));
         assertThat(result.path("score").asInt()).isEqualTo(1);
+        assertThat(result.path("submittedAt").isNull()).isFalse();
+        assertThat(jdbc.sql("SELECT submitted_at IS NOT NULL FROM attempts WHERE id = :id")
+                .param("id", UUID.fromString(id)).query(Boolean.class).single()).isTrue();
+        assertThat(json(request("GET", "/api/attempts/" + id + "/status", "X-Attempt-Token", token, null))
+                .path("submittedAt").isNull()).isFalse();
         assertThat(result.path("questions").get(0).path("answers").get(0).asInt()).isEqualTo(1);
         var repeated = json(request("POST", "/api/attempts/" + id + "/submit", "X-Attempt-Token", token, ""));
         assertThat(repeated).isEqualTo(result);

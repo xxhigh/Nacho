@@ -1,39 +1,104 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, errorMessage } from '../api'
 import { markSubmitted, tokenHeader } from '../sessions'
-import type { Result } from '../types'
+import type { Result, Review } from '../types'
 import ContentBlock from '../components/ContentBlock.vue'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 
 const id = String(useRoute().params.id)
 const result = ref<Result>()
 const loading = ref(true)
 const error = ref('')
-const wrongOnly = ref(true)
-const visible = computed(() => result.value?.questions.filter(q => !wrongOnly.value || !q.correct) ?? [])
+const selectedWrongNumber = ref<number>()
+const reviewDetail = ref<HTMLElement>()
+const sectionDefinitions = [
+  { number: 1, name: '언어이해', first: 1, last: 20 },
+  { number: 2, name: '자료해석', first: 21, last: 40 },
+  { number: 3, name: '창의수리', first: 41, last: 60 },
+  { number: 4, name: '언어추리', first: 61, last: 80 },
+  { number: 5, name: '수열추리', first: 81, last: 100 },
+]
+const questionsByNumber = computed(() => new Map(result.value?.questions.map(question => [question.number, question]) ?? []))
+const sections = computed(() => sectionDefinitions.map(section => {
+  const questions = Array.from({ length: 20 }, (_, offset) => questionsByNumber.value.get(section.first + offset))
+  return {
+    ...section,
+    questions,
+    correct: questions.filter(question => question?.correct).length,
+    incorrect: questions.filter(question => question && !question.correct).length,
+  }
+}))
+const selectedWrong = computed(() => selectedWrongNumber.value === undefined ? undefined : questionsByNumber.value.get(selectedWrongNumber.value))
+
 async function load() {
-  loading.value = true; error.value = ''
-  try { result.value = await api<Result>(`/attempts/${id}/result`, { headers: tokenHeader(id) }); markSubmitted(id) }
-  catch (e) { error.value = errorMessage(e) }
-  finally { loading.value = false }
+  loading.value = true
+  error.value = ''
+  try {
+    result.value = await api<Result>(`/attempts/${id}/result`, { headers: tokenHeader(id) })
+    markSubmitted(id)
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    loading.value = false
+  }
 }
+
+async function selectWrong(question: Review) {
+  if (question.correct) return
+  selectedWrongNumber.value = question.number
+  await nextTick()
+  reviewDetail.value?.scrollIntoView({ block: 'start' })
+  reviewDetail.value?.focus({ preventScroll: true })
+}
+
 onMounted(load)
 </script>
 
 <template>
-  <div class="page-top"><RouterLink to="/">← 시험 목록</RouterLink><span>결과와 복습</span></div>
-  <div v-if="error" class="error" role="alert">{{ error }} <button @click="load">다시 불러오기</button><RouterLink :to="`/attempts/${id}`">시험으로 이동</RouterLink></div>
+  <div class="page-top"><RouterLink to="/history">← 응시기록</RouterLink><span>결과와 복습</span></div>
+  <div v-if="error" class="error" role="alert">{{ error }} <Button variant="link" @click="load">다시 불러오기</Button></div>
   <p v-if="loading" class="empty" role="status">결과를 불러오고 있습니다…</p>
   <template v-else-if="result">
-    <header class="page-heading"><h1>수고했어요.<br />이제, 한 번 더.</h1><p>{{ result.title }}<br />틀린 문제를 돌아보며 풀이를 정리하세요.</p></header>
+    <header class="page-heading result-heading"><h1>{{ result.title }}</h1><p>영역별 정답 현황을 확인하고, 틀린 문항을 선택해 풀이를 돌아보세요.</p></header>
     <section class="result-summary" aria-label="채점 결과"><div><span>맞힌 문항</span><p class="score">{{ result.score }}<small> / {{ result.total }}</small></p></div><div><span>정답률</span><strong>{{ Math.round(result.score / result.total * 100) }}%</strong></div><div><span>틀리거나 미응답</span><strong>{{ result.total - result.score }}문항</strong></div></section>
-    <section aria-labelledby="review-heading"><div class="section-heading"><h2 id="review-heading">풀이 돌아보기</h2><label class="check-label"><input v-model="wrongOnly" type="checkbox" />오답만 보기</label></div>
-      <div v-if="!visible.length" class="empty"><h3>모든 문제를 맞혔습니다.</h3><p>오답만 보기를 해제하면 전체 해설을 확인할 수 있습니다.</p></div>
-      <details v-for="q in visible" :key="q.id" class="review-question"><summary><span>{{ q.number }}번 문제 <span :class="q.correct ? 'correct-text' : 'incorrect-text'">{{ q.correct ? '정답' : '오답' }}</span></span><span>내 답 {{ q.selected.join(', ') || '미응답' }} · 정답 {{ q.answers.join(', ') }}</span></summary>
-        <div class="review-body"><ContentBlock :block="q.content.passage" /><ContentBlock :block="q.content.question" /><ol class="review-choices"><li v-for="choice in q.content.choices" :key="choice.number" :value="choice.number" :class="{ 'correct-text': q.answers.includes(choice.number) }"><ContentBlock :block="choice.content" /></li></ol>
-          <div class="explanation"><h3>해설</h3><ContentBlock v-if="q.explanation?.html" :block="q.explanation" /><p v-else>등록된 해설이 없습니다. 정답을 참고해 풀이를 복습해주세요.</p><template v-if="q.tips?.html"><h3>풀이 팁</h3><ContentBlock :block="q.tips" /></template></div></div>
-      </details>
+
+    <section class="answer-overview" aria-labelledby="answer-overview-heading">
+      <div class="answer-overview-head">
+        <h2 id="answer-overview-heading">영역별 문항 결과</h2>
+        <div class="answer-legend" aria-label="문항 상태 범례"><span class="correct">정답</span><span class="incorrect">오답·미응답</span><span class="unavailable">정보 없음</span></div>
+      </div>
+      <div class="result-answer-table">
+        <table aria-labelledby="answer-overview-heading">
+          <colgroup><col class="result-area-column" /><col /><col class="result-count-column" /></colgroup>
+          <thead><tr><th scope="col">영역</th><th scope="col">문항 번호</th><th scope="col">정오답</th></tr></thead>
+          <tbody>
+            <tr v-for="group in sections" :key="group.number">
+              <th scope="row" class="result-area-cell">{{ group.name }}</th>
+              <td><div class="result-question-grid">
+                <template v-for="(question, offset) in group.questions" :key="group.first + offset">
+                  <button v-if="question && !question.correct" type="button" class="result-question-number incorrect" :class="{ selected: selectedWrongNumber === question.number }" :aria-label="`${question.number}번 오답${question.selected.length ? '' : ', 미응답'}`" :aria-pressed="selectedWrongNumber === question.number" @click="selectWrong(question)">{{ question.number }}</button>
+                  <span v-else-if="question" class="result-question-number correct" :aria-label="`${question.number}번 정답`">{{ question.number }}</span>
+                  <span v-else class="result-question-number unavailable" :aria-label="`${group.first + offset}번 정보 없음`">{{ group.first + offset }}</span>
+                </template>
+              </div></td>
+              <td class="result-count-cell"><span class="correct">정답 {{ group.correct }}</span><span class="incorrect">오답 {{ group.incorrect }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section ref="reviewDetail" class="selected-review" tabindex="-1" aria-labelledby="review-heading">
+      <div class="selected-review-head"><div><h2 id="review-heading">풀이 돌아보기</h2><p>위의 오답 번호를 선택하면 해당 문항의 문제와 해설이 표시됩니다.</p></div></div>
+      <Card v-if="selectedWrong" as="article" class="review-detail-card gap-0 py-0 shadow-none">
+        <header><div><span class="incorrect-text">오답</span><h3>{{ selectedWrong.number }}번 문제</h3></div><p>내 답 {{ selectedWrong.selected.join(', ') || '미응답' }} · 정답 {{ selectedWrong.answers.join(', ') }}</p></header>
+        <div class="review-body"><ContentBlock :block="selectedWrong.content.passage" /><ContentBlock :block="selectedWrong.content.question" /><ol class="review-choices"><li v-for="choice in selectedWrong.content.choices" :key="choice.number" :value="choice.number" :class="{ 'correct-answer': selectedWrong.answers.includes(choice.number), 'selected-answer': selectedWrong.selected.includes(choice.number) }"><ContentBlock :block="choice.content" /></li></ol>
+          <div class="explanation"><h3>해설</h3><ContentBlock v-if="selectedWrong.explanation?.html" :block="selectedWrong.explanation" /><p v-else>등록된 해설이 없습니다. 정답을 참고해 풀이를 복습해주세요.</p><template v-if="selectedWrong.tips?.html"><h3>풀이 팁</h3><ContentBlock :block="selectedWrong.tips" /></template></div></div>
+      </Card>
+      <div v-else class="review-empty"><p>확인할 오답 번호를 선택해주세요.</p></div>
     </section>
   </template>
 </template>
