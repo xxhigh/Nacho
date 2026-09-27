@@ -12,7 +12,7 @@ import {
   DropdownMenuTrigger,
 } from 'reka-ui'
 import { Button } from '@/components/ui/button'
-import { api } from '@/api'
+import { api, clearCsrfToken } from '@/api'
 import { clearAuthenticationCache, currentUser, isAdministrator, type AuthUser } from '@/auth'
 import { isMobileAllowedPath, MOBILE_ACCESS_QUERY } from '@/mobile-access'
 const route = useRoute()
@@ -45,6 +45,7 @@ async function signOut() {
   if (signingOut.value) return
   signingOut.value = true
   try { await api<void>('/auth/logout', { method: 'POST' }) } catch { /* 세션 만료 상태도 로그아웃으로 처리합니다. */ }
+  clearCsrfToken()
   clearAuthenticationCache()
   await router.replace('/login')
 }

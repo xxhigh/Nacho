@@ -32,8 +32,10 @@ async function start() {
   if (!selected.value || busy.value) return
   busy.value = selected.value.id; error.value = ''
   try {
+    const user = await currentUser()
+    if (!user) throw new Error('로그인이 필요합니다.')
     const started = await api<{ id: string; token: string }>(`/exams/${selected.value.id}/attempts`, { method: 'POST' })
-    remember({ ...started, title: selected.value.title, createdAt: new Date().toISOString(), submitted: false })
+    remember({ ...started, title: selected.value.title, createdAt: new Date().toISOString(), submitted: false, ownerId: user.id })
     dialog.value?.close()
     await router.push(`/attempts/${started.id}`)
   } catch (e) { error.value = errorMessage(e); dialog.value?.close() }

@@ -9,14 +9,18 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import kr.skct.practice.common.Json;
+import kr.skct.practice.common.ApiException;
+import kr.skct.practice.exam.AttemptService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
@@ -28,6 +32,7 @@ class ExamFlowIntegrationTest {
     static final Path ROOT = temporary();
     @Autowired Environment environment;
     @Autowired JdbcClient jdbc;
+    @Autowired AttemptService attemptService;
     final HttpClient http = HttpClient.newHttpClient();
 
     static Path temporary() {
@@ -48,6 +53,10 @@ class ExamFlowIntegrationTest {
 
     @Test
     void importsIdempotentlyProtectsAnswersSnapshotsQuestionsAndGradesOnce() throws Exception {
+        assertThat(jdbc.sql("SELECT to_regclass('public.spring_session') IS NOT NULL")
+                .query(Boolean.class).single()).isTrue();
+        assertThat(jdbc.sql("SELECT to_regclass('public.spring_session_attributes') IS NOT NULL")
+                .query(Boolean.class).single()).isTrue();
         String sourceKey = "fixture-" + UUID.randomUUID();
         fixture(sourceKey, 1, "", 1);
         fixture(sourceKey, 2, "<img src='file:///missing.png'>", 2);
@@ -57,6 +66,24 @@ class ExamFlowIntegrationTest {
         assertThat(request("POST", "/api/admin/imports", "X-Admin-Token", "integration-admin", "").statusCode()).isEqualTo(200);
         UUID exam = jdbc.sql("SELECT id FROM exams WHERE source_key = :key").param("key", sourceKey).query(UUID.class).single();
         assertThat(jdbc.sql("SELECT count(*) FROM questions WHERE exam_id = :id").param("id", exam).query(Integer.class).single()).isEqualTo(3);
+        UUID firstUser = UUID.randomUUID(), secondUser = UUID.randomUUID();
+        for (UUID userId : List.of(firstUser, secondUser)) {
+            jdbc.sql("""
+                    INSERT INTO users(id, provider, provider_subject, email, display_name)
+                    VALUES (:id, 'google', :subject, :email, '테스트 사용자')
+                    """).param("id", userId).param("subject", userId.toString())
+                    .param("email", userId + "@example.com").update();
+        }
+        var owned = attemptService.start(exam, firstUser);
+        assertThat(jdbc.sql("SELECT user_id FROM attempts WHERE id = :id").param("id", owned.id())
+                .query(UUID.class).single()).isEqualTo(firstUser);
+        assertThat(attemptService.status(owned.id(), owned.token(), firstUser).id()).isEqualTo(owned.id());
+        assertThatThrownBy(() -> attemptService.status(owned.id(), owned.token(), secondUser))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThatThrownBy(() -> attemptService.submit(owned.id(), owned.token(), secondUser))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThatThrownBy(() -> attemptService.result(owned.id(), owned.token(), null))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.NOT_FOUND));
         JsonNode started = json(request("POST", "/api/exams/" + exam + "/attempts", null, null, ""));
         String id = started.path("id").asText(), token = started.path("token").asText();
         assertThat(request("GET", "/api/attempts/" + id, "X-Attempt-Token", "0".repeat(64), null).statusCode()).isEqualTo(403);

@@ -7,6 +7,8 @@ COPY tokens.css /app/tokens.css
 RUN npm run build
 
 FROM nginx:stable-alpine
-COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+ENV PORT=80
+ENV BACKEND_ORIGIN=http://backend:8081
+COPY frontend/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/frontend/dist /usr/share/nginx/html
 EXPOSE 80

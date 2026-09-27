@@ -3,8 +3,9 @@ import { onMounted, ref } from 'vue'
 import { ArrowUpRight, FileClock } from '@lucide/vue'
 import { api } from '../api'
 import { markSubmitted, sessions, tokenHeader } from '../sessions'
+import { currentUser } from '@/auth'
 
-const history = ref(sessions())
+const history = ref<ReturnType<typeof sessions>>([])
 const loading = ref(true)
 const dateTime = new Intl.DateTimeFormat('ko-KR', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -16,7 +17,8 @@ function formattedDate(value: string) {
 }
 
 async function synchronize() {
-  const saved = sessions()
+  const user = await currentUser()
+  const saved = user ? sessions(user.id) : []
   await Promise.all(saved.filter(item => !item.submitted).map(async item => {
     try {
       const status = await api<{ submittedAt: string | null }>(`/attempts/${item.id}/status`, {
@@ -27,7 +29,7 @@ async function synchronize() {
       // 네트워크 오류가 기존 응시기록을 지우거나 제출 상태를 추측하게 하지 않습니다.
     }
   }))
-  history.value = sessions()
+  history.value = user ? sessions(user.id) : []
   loading.value = false
 }
 

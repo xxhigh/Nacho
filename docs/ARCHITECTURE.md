@@ -28,14 +28,16 @@
 
 ## 회원 인증
 
-Google OpenID Connect Authorization Code 흐름은 Spring Security가 처리합니다. 최초 인증 성공 시 Google의 `sub`를 공급자 식별자로 사용해 `users` 행을 생성하고, 재로그인 시 이메일·표시 이름·프로필 이미지를 갱신합니다. 브라우저는 비밀번호나 Google 토큰을 저장하지 않고 서버의 `JSESSIONID` 세션만 사용합니다. Vue 라우트 가드는 `/api/auth/me`로 세션을 확인합니다. 기존 응시 토큰과 회원 계정 연결은 아직 구현하지 않았습니다.
+Google OpenID Connect Authorization Code 흐름은 Spring Security가 처리합니다. 최초 인증 성공 시 Google의 `sub`를 공급자 식별자로 사용해 `users` 행을 생성하고, 재로그인 시 이메일·표시 이름·프로필 이미지를 갱신합니다. 브라우저는 비밀번호나 Google 토큰을 저장하지 않고 서버의 `JSESSIONID` 세션만 사용합니다. Spring Session JDBC가 세션을 PostgreSQL에 저장하므로 Cloud Run 인스턴스 교체와 수평 확장 시에도 특정 인스턴스 메모리에 종속되지 않습니다. Vue 라우트 가드는 `/api/auth/me`로 세션을 확인합니다. 기존 응시 토큰과 회원 계정 연결은 아직 구현하지 않았습니다.
 
 ## Google Cloud 이전
 
-현재 `LocalMediaStorage`는 해시 기반 파일명만 받아 경로 이탈을 제한하고 임시 파일 후 원자적 이동으로 저장합니다. 이미지마다 저장소 키는 안정적이며 공개 URL에는 파일 시스템 경로가 포함되지 않습니다.
+`LocalMediaStorage`는 해시 기반 파일명만 받아 경로 이탈을 제한하고 임시 파일 후 원자적 이동으로 저장합니다. `GcsMediaStorage`는 같은 키를 지정된 비공개 버킷의 객체 접두사 아래 저장하며, 생성 사전조건으로 기존 객체 덮어쓰기를 막습니다. 이미지마다 저장소 키는 안정적이며 공개 URL에는 파일 시스템 경로나 GCS 버킷명이 포함되지 않습니다.
 
-Cloud Storage 구현 시 같은 `MediaStorage` 인터페이스를 구현하고 객체 키를 유지하세요. `get`은 스트리밍 리소스 반환 또는 서명 URL 설계로 확장할 수 있습니다. 운영 컨테이너는 Cloud Run, PostgreSQL은 Cloud SQL, 컨테이너 이미지는 Artifact Registry를 사용합니다. 현재 로컬 저장소 구현과 Compose 개발 환경은 유지하며 Google Cloud 어댑터와 배포 설정은 후속 작업입니다.
+운영에서는 Nginx 프런트엔드가 Cloud Run의 인그레스 컨테이너이고 Spring Boot가 같은 인스턴스의 `localhost:8081` 사이드카입니다. 외부 요청은 Nginx만 받으므로 별도 백엔드 서비스를 공개하지 않으면서 OAuth와 쿠키를 동일 출처로 유지합니다. 컨테이너 이미지는 Artifact Registry에 저장합니다. 백엔드는 Cloud SQL Java Connector와 ADC로 PostgreSQL에 연결하고, GCS도 같은 서비스 계정의 ADC를 사용합니다. 브라우저에는 서명 URL을 노출하지 않고 백엔드가 최대 10MB 객체를 읽어 기존 미디어 API로 반환합니다. 로컬 저장소 구현과 Compose 개발 환경은 유지합니다.
+
+최초 이전은 쓰기 컨테이너를 멈춘 상태에서 PostgreSQL plain SQL 덤프와 미디어 스냅샷을 생성합니다. DB 덤프는 런타임 버킷과 분리한 임시 비공개 버킷을 거쳐 빈 Cloud SQL DB로 가져오고, 미디어는 내용 해시를 검증한 뒤 GCS에 비파괴 동기화합니다. 로그인 세션 행은 이전하지 않습니다. 원본과 대상 행 수 및 미디어 개수를 확인하기 전에는 로컬 데이터와 임시 덤프를 삭제하지 않습니다.
 
 ## 현재 운영 범위
 
-Docker 포트는 로컬 루프백에만 바인딩합니다. Google Cloud 프로젝트·리전·도메인·백업·모니터링 정책은 [미결 사항](DECISIONS.md)을 기준으로 후속 구현합니다.
+Docker 포트는 로컬 루프백에만 바인딩합니다. Cloud Build의 이중 이미지 빌드와 Cloud Run 다중 컨테이너 템플릿은 준비되어 있습니다. Google Cloud 프로젝트·리전·도메인·데이터 이전·백업·모니터링 정책은 [미결 사항](DECISIONS.md)을 기준으로 후속 구현합니다.

@@ -1,6 +1,10 @@
 .DS_Store
 .venv/
 .env
+.env.*
+!*.example
+deploy/gcp/env.local
+migration-output/
 backend/target/
 frontend/node_modules/
 frontend/dist/

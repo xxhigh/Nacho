@@ -1,0 +1,10 @@
+name: nacho-domain-http-redirect
+defaultUrlRedirect:
+  redirectResponseCode: MOVED_PERMANENTLY_DEFAULT
+  httpsRedirect: true
+tests:
+  - description: Redirect the root path to HTTPS
+    host: nacho-test.online
+    path: /
+    expectedOutputUrl: https://nacho-test.online/
+    expectedRedirectResponseCode: 301

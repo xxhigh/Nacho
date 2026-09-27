@@ -1,0 +1,16 @@
+# 개발용 설정과 이전 스냅샷을 Cloud Build 소스 업로드에서 제외합니다.
+#!include:.gitignore
+.gcloudignore
+.git
+.venv
+.local
+.env
+.env.*
+!*.example
+deploy/gcp/env.local
+migration-output/
+.DS_Store
+question_images
+**/node_modules
+**/dist
+**/target

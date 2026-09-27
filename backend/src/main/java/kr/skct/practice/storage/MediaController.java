@@ -28,11 +28,12 @@ public class MediaController {
         var record = media.find(id);
         try {
             return ResponseEntity.ok().contentType(MediaType.parseMediaType(record.contentType()))
-                    .contentLength(record.byteSize()).cacheControl(CacheControl.maxAge(Duration.ofDays(30)).cachePublic())
+                    .contentLength(record.byteSize()).cacheControl(CacheControl.maxAge(Duration.ofDays(30)).cachePrivate())
                     .header("X-Content-Type-Options", "nosniff").body(storage.get(record.storageKey()));
-        } catch (IOException exception) {
+        } catch (MediaNotFoundException exception) {
             throw new ApiException(HttpStatus.NOT_FOUND, "이미지 파일을 찾을 수 없습니다.");
+        } catch (IOException exception) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "이미지 저장소에 연결할 수 없습니다.");
         }
     }
 }
-

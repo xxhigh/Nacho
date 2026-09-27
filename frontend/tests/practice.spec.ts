@@ -15,6 +15,7 @@ test.beforeEach(async ({ page }) => {
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#EA002C"/></svg>',
   }))
   await page.route('**/api/auth/configuration', route => route.fulfill({ json: { googleEnabled: true } }))
+  await page.route('**/api/auth/csrf', route => route.fulfill({ json: { token: 'test-csrf-token' } }))
   await page.route('**/api/auth/logout', route => route.fulfill({ status: 204 }))
 })
 
@@ -132,8 +133,9 @@ test('응시기록은 서버의 제출 상태를 반영해 결과 보기로 연�
   const id = '00000000-0000-0000-0000-000000000009'
   const activeId = '00000000-0000-0000-0000-000000000012'
   await page.addInitScript(({ id, activeId }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
-    { id, token: 'b'.repeat(64), title: '기록 테스트 시험', createdAt: '2026-09-18T08:00:00.000Z', submitted: false },
-    { id: activeId, token: 'e'.repeat(64), title: '미제출 시험', createdAt: '2026-09-18T09:00:00.000Z', submitted: false },
+    { id, token: 'b'.repeat(64), title: '기록 테스트 시험', createdAt: '2026-09-18T08:00:00.000Z', submitted: false, ownerId: '00000000-0000-0000-0000-000000000100' },
+    { id: activeId, token: 'e'.repeat(64), title: '미제출 시험', createdAt: '2026-09-18T09:00:00.000Z', submitted: false, ownerId: '00000000-0000-0000-0000-000000000100' },
+    { id: 'other-user', token: 'f'.repeat(64), title: '다른 계정의 시험', createdAt: '2026-09-18T09:00:00.000Z', submitted: true, ownerId: '00000000-0000-0000-0000-000000000200' },
   ])), { id, activeId })
   await page.route('**/api/exams', route => route.fulfill({ json: [exam] }))
   await page.route(`**/api/attempts/${id}/status`, route => route.fulfill({ json: {
@@ -152,6 +154,7 @@ test('응시기록은 서버의 제출 상태를 반영해 결과 보기로 연�
   await expect(page.getByText('결과 보기')).toBeVisible()
   await expect(page.getByRole('link', { name: '결과 보기' })).toHaveAttribute('href', `/results/${id}`)
   await expect(page.getByText('미제출 시험')).toBeVisible()
+  await expect(page.getByText('다른 계정의 시험')).toHaveCount(0)
   await expect(page.getByText('결과 없음')).toBeVisible()
   await expect(page.locator(`a[href="/attempts/${activeId}"]`)).toHaveCount(0)
 })
@@ -170,7 +173,7 @@ test('최종 제출은 남은 시간과 관계없이 서버에서 시험을 종�
   let submitCalled = false
 
   await page.addInitScript(({ id }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
-    { id, token: 'd'.repeat(64), title: '최종 제출 테스트', createdAt: new Date().toISOString(), submitted: false },
+    { id, token: 'd'.repeat(64), title: '최종 제출 테스트', createdAt: new Date().toISOString(), submitted: false, ownerId: '00000000-0000-0000-0000-000000000100' },
   ])), { id })
   await page.route(`**/api/attempts/${id}`, route => route.fulfill({ json: {
     id, examId: exam.id, title: '최종 제출 테스트', serverTime: new Date().toISOString(), startedAt: new Date().toISOString(),
@@ -182,6 +185,7 @@ test('최종 제출은 남은 시간과 관계없이 서버에서 시험을 종�
     ], questions: [question],
   } }))
   await page.route(`**/api/attempts/${id}/submit`, route => {
+    expect(route.request().headers()['x-csrf-token']).toBe('test-csrf-token')
     submitCalled = true
     return route.fulfill({ json: result })
   })
@@ -222,7 +226,7 @@ test('응시 결과를 다섯 영역으로 구분하고 선택한 오답 풀이�
     }
   })
   await page.addInitScript(({ id }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
-    { id, token: 'c'.repeat(64), title: '결과 테스트 시험', createdAt: '2026-09-21T08:00:00.000Z', submitted: true },
+    { id, token: 'c'.repeat(64), title: '결과 테스트 시험', createdAt: '2026-09-21T08:00:00.000Z', submitted: true, ownerId: '00000000-0000-0000-0000-000000000100' },
   ])), { id })
   await page.route(`**/api/attempts/${id}/result`, route => route.fulfill({ json: {
     id, title: '결과 테스트 시험', score: 50, total: 100, submittedAt: '2026-09-21T09:15:00.000Z', questions,
@@ -313,7 +317,7 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
     ] },
   }))
   await page.addInitScript(({ id }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
-    { id, token: 'a'.repeat(64), title: '테스트 시험', createdAt: new Date().toISOString(), submitted: false },
+    { id, token: 'a'.repeat(64), title: '테스트 시험', createdAt: new Date().toISOString(), submitted: false, ownerId: '00000000-0000-0000-0000-000000000100' },
   ])), { id })
   await page.route(`**/api/attempts/${id}`, route => route.fulfill({ json: {
     id, examId: exam.id, title: '테스트 시험', serverTime: new Date().toISOString(), startedAt: new Date().toISOString(),

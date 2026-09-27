@@ -5,6 +5,13 @@ spring:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/skct}
     username: ${POSTGRES_USER:skct}
     password: ${POSTGRES_PASSWORD:skct-local-dev}
+    hikari:
+      maximum-pool-size: ${DB_MAX_POOL_SIZE:5}
+      minimum-idle: ${DB_MIN_IDLE:0}
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:10000}
+  session:
+    jdbc:
+      initialize-schema: never
   servlet:
     multipart:
       max-file-size: 10MB
@@ -12,6 +19,14 @@ spring:
 server:
   port: ${SERVER_PORT:8081}
   forward-headers-strategy: framework
+  servlet:
+    session:
+      timeout: ${SESSION_TIMEOUT:4h}
+      cookie:
+        name: JSESSIONID
+        http-only: true
+        secure: ${SESSION_COOKIE_SECURE:false}
+        same-site: lax
   error:
     include-message: never
     include-stacktrace: never
@@ -38,3 +53,7 @@ app:
   storage:
     type: ${STORAGE_TYPE:local}
     local-root: ${MEDIA_ROOT:../.local/media}
+    gcs:
+      project-id: ${GOOGLE_CLOUD_PROJECT:}
+      bucket: ${GCS_BUCKET:}
+      object-prefix: ${GCS_OBJECT_PREFIX:media}

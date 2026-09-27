@@ -15,6 +15,6 @@ export interface Attempt {
 }
 export interface Review { id: string; number: number; content: Content; selected: number[]; answers: number[]; correct: boolean; explanation: Block; tips: Block }
 export interface Result { id: string; title: string; score: number; total: number; submittedAt: string; questions: Review[] }
-export interface SavedAttempt { id: string; token: string; title: string; createdAt: string; submitted: boolean }
+export interface SavedAttempt { id: string; token: string; title: string; createdAt: string; submitted: boolean; ownerId?: string }
 export interface ImportReport { exams: number; imported: number; needsReview: number; errors: string[] }
 export interface Issue { title: string; sourceKey: string; number: number; issues: string[] }

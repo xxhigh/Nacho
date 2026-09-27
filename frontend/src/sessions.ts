@@ -2,11 +2,12 @@ import type { SavedAttempt } from './types'
 
 const key = 'skct.attempts.v1'
 
-export function sessions(): SavedAttempt[] {
+export function sessions(ownerId?: string): SavedAttempt[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
     return Array.isArray(value) ? value.filter((item): item is SavedAttempt =>
-      typeof item?.id === 'string' && typeof item?.token === 'string' && typeof item?.title === 'string') : []
+      typeof item?.id === 'string' && typeof item?.token === 'string' && typeof item?.title === 'string'
+      && (ownerId === undefined || item.ownerId === ownerId)) : []
   } catch { return [] }
 }
 

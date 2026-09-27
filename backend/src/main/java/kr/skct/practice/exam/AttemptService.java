@@ -12,6 +12,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import kr.skct.practice.common.ApiException;
@@ -43,14 +44,14 @@ public class AttemptService {
     public record Result(UUID id, String title, int score, int total, Instant submittedAt, List<Review> questions) {}
     private record State(UUID id, UUID examId, String title, Instant startedAt, Instant deadlineAt,
                          int currentSection, Instant sectionStartedAt, Instant submittedAt,
-                         Integer score, String tokenHash) {}
+                         Integer score, String tokenHash, UUID userId) {}
     private record Answerable(int number, JsonNode content, JsonNode answers) {}
     private record SectionCount(int number, int questions, int answered) {}
 
     public AttemptService(JdbcClient jdbc, Clock clock) { this.jdbc = jdbc; this.clock = clock; }
 
     @Transactional
-    public Started start(UUID examId) {
+    public Started start(UUID examId, UUID userId) {
         boolean exists = jdbc.sql("SELECT EXISTS(SELECT 1 FROM exams WHERE id = :id)").param("id", examId)
                 .query(Boolean.class).single();
         if (!exists) throw new ApiException(HttpStatus.NOT_FOUND, "시험을 찾을 수 없습니다.");
@@ -60,9 +61,9 @@ public class AttemptService {
         String token = HexFormat.of().formatHex(bytes);
         Instant now = clock.instant();
         jdbc.sql("""
-                INSERT INTO attempts(id, exam_id, token_hash, started_at, deadline_at, current_section, section_started_at)
-                VALUES (:id, :exam, :hash, :start, :deadline, 1, :start)
-                """).param("id", id).param("exam", examId).param("hash", hash(token))
+                INSERT INTO attempts(id, exam_id, user_id, token_hash, started_at, deadline_at, current_section, section_started_at)
+                VALUES (:id, :exam, :userId, :hash, :start, :deadline, 1, :start)
+                """).param("id", id).param("exam", examId).param("userId", userId).param("hash", hash(token))
                 .param("start", java.sql.Timestamp.from(now))
                 .param("deadline", java.sql.Timestamp.from(now.plus(ExamSections.TOTAL_DURATION_MINUTES, ChronoUnit.MINUTES))).update();
         int count = jdbc.sql("""
@@ -75,8 +76,8 @@ public class AttemptService {
     }
 
     @Transactional
-    public Attempt get(UUID id, String token) {
-        State state = advanceExpiredSections(authorize(id, token));
+    public Attempt get(UUID id, String token, UUID userId) {
+        State state = advanceExpiredSections(authorize(id, token, userId));
         var definition = ExamSections.byNumber(state.currentSection());
         List<Question> questions = jdbc.sql("""
                 SELECT * FROM attempt_questions
@@ -111,8 +112,8 @@ public class AttemptService {
     }
 
     @Transactional
-    public void save(UUID id, String token, UUID questionId, List<Integer> selected, boolean flagged) {
-        State state = advanceExpiredSections(authorize(id, token));
+    public void save(UUID id, String token, UUID questionId, List<Integer> selected, boolean flagged, UUID userId) {
+        State state = advanceExpiredSections(authorize(id, token, userId));
         if (state.submittedAt() != null) {
             throw new ApiException(HttpStatus.CONFLICT, "시험이 종료되었습니다. 결과를 확인해주세요.");
         }
@@ -137,14 +138,14 @@ public class AttemptService {
     }
 
     @Transactional
-    public Status status(UUID id, String token) {
-        State state = advanceExpiredSections(authorize(id, token));
+    public Status status(UUID id, String token, UUID userId) {
+        State state = advanceExpiredSections(authorize(id, token, userId));
         return new Status(state.id(), state.submittedAt(), state.score());
     }
 
     @Transactional
-    public void completeSection(UUID id, String token, int section) {
-        State state = advanceExpiredSections(authorize(id, token));
+    public void completeSection(UUID id, String token, int section, UUID userId) {
+        State state = advanceExpiredSections(authorize(id, token, userId));
         if (state.submittedAt() != null) throw new ApiException(HttpStatus.CONFLICT, "시험이 종료되었습니다. 결과를 확인해주세요.");
         if (section < state.currentSection()) return; // A retried request is idempotent.
         if (section != state.currentSection() || section >= ExamSections.ALL.size()) {
@@ -155,15 +156,15 @@ public class AttemptService {
     }
 
     @Transactional
-    public Result submit(UUID id, String token) {
-        State state = advanceExpiredSections(authorize(id, token));
+    public Result submit(UUID id, String token, UUID userId) {
+        State state = advanceExpiredSections(authorize(id, token, userId));
         if (state.submittedAt() == null) finish(state, clock.instant());
-        return result(id, token);
+        return result(id, token, userId);
     }
 
     @Transactional
-    public Result result(UUID id, String token) {
-        State state = advanceExpiredSections(authorize(id, token));
+    public Result result(UUID id, String token, UUID userId) {
+        State state = advanceExpiredSections(authorize(id, token, userId));
         if (state.submittedAt() == null) throw new ApiException(HttpStatus.CONFLICT, "시험 제출 후 정답과 해설을 확인할 수 있습니다.");
         List<Review> questions = jdbc.sql("SELECT * FROM attempt_questions WHERE attempt_id = :id ORDER BY question_number")
                 .param("id", id).query((rs, n) -> {
@@ -183,11 +184,11 @@ public class AttemptService {
             if (clock.instant().isBefore(sectionDeadline)) return state;
             if (state.currentSection() == ExamSections.ALL.size()) {
                 finish(state, sectionDeadline);
-                return authorize(state.id(), null, state.tokenHash());
+                return authorize(state.id(), null, state.userId(), state.tokenHash());
             }
             jdbc.sql("UPDATE attempts SET current_section = current_section + 1, section_started_at = :started WHERE id = :id")
                     .param("started", java.sql.Timestamp.from(sectionDeadline)).param("id", state.id()).update();
-            state = authorize(state.id(), null, state.tokenHash());
+            state = authorize(state.id(), null, state.userId(), state.tokenHash());
         }
         return state;
     }
@@ -199,18 +200,22 @@ public class AttemptService {
                 .param("submitted", java.sql.Timestamp.from(submitted)).param("score", score).param("id", state.id()).update();
     }
 
-    private State authorize(UUID id, String token) {
-        return authorize(id, token, null);
+    private State authorize(UUID id, String token, UUID userId) {
+        return authorize(id, token, userId, null);
     }
 
-    private State authorize(UUID id, String token, String trustedHash) {
+    private State authorize(UUID id, String token, UUID userId, String trustedHash) {
         State state = jdbc.sql("""
                 SELECT a.*, e.title FROM attempts a JOIN exams e ON e.id = a.exam_id WHERE a.id = :id FOR UPDATE OF a
                 """).param("id", id).query((rs, n) -> new State(id, rs.getObject("exam_id", UUID.class), rs.getString("title"),
                         instant(rs, "started_at"), instant(rs, "deadline_at"), rs.getInt("current_section"),
                         instant(rs, "section_started_at"), instant(rs, "submitted_at"),
-                        rs.getObject("score", Integer.class), rs.getString("token_hash"))).optional()
+                        rs.getObject("score", Integer.class), rs.getString("token_hash"),
+                        rs.getObject("user_id", UUID.class))).optional()
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "응시 기록을 찾을 수 없습니다."));
+        if (!Objects.equals(state.userId(), userId)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "응시 기록을 찾을 수 없습니다.");
+        }
         if (trustedHash != null && MessageDigest.isEqual(trustedHash.getBytes(StandardCharsets.US_ASCII),
                 state.tokenHash().getBytes(StandardCharsets.US_ASCII))) return state;
         if (token == null || token.length() != 64 || !MessageDigest.isEqual(hash(token).getBytes(StandardCharsets.US_ASCII),

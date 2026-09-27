@@ -44,8 +44,7 @@ public class LocalMediaStorage implements MediaStorage {
     @Override
     public Resource get(String key) throws IOException {
         Path path = resolve(key);
-        if (!Files.isRegularFile(path)) throw new IOException("Media file is missing");
+        if (!Files.isRegularFile(path)) throw new MediaNotFoundException("Media file is missing");
         return new FileSystemResource(path);
     }
 }
-

@@ -5,14 +5,18 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.oauth2.client.CommonOAuth2Provider;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 
 @Configuration
+@EnableWebSecurity
 public class SecurityConfig {
     @Bean
     @ConditionalOnProperty(name = "app.auth.google.enabled", havingValue = "true")
@@ -35,11 +39,22 @@ public class SecurityConfig {
             HttpSecurity http,
             ObjectProvider<ClientRegistrationRepository> registrations,
             GoogleOidcUserService oidcUsers,
+            @Value("${app.auth.google.enabled:false}") boolean googleEnabled,
             @Value("${app.auth.frontend-url:http://localhost:5173}") String frontendUrl) throws Exception {
-        http.authorizeHttpRequests(authorize -> authorize.anyRequest().permitAll())
-                // Existing API mutations use attempt/admin bearer-style headers rather than cookies.
-                // Keep those calls compatible while the OAuth session is used for page access.
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
+        http.authorizeHttpRequests(authorize -> {
+                    if (googleEnabled) {
+                        authorize.requestMatchers("/api/auth/csrf", "/api/exams", "/api/exams/**",
+                                        "/api/attempts/**", "/api/media/**")
+                                .authenticated();
+                    }
+                    authorize.anyRequest().permitAll();
+                })
+                .csrf(csrf -> {
+                    // The admin API uses its own secret header, not the browser session.
+                    csrf.ignoringRequestMatchers(googleEnabled ? "/api/admin/**" : "/api/**");
+                })
+                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(
+                        new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .logout(logout -> logout
                         .logoutUrl("/api/auth/logout")
                         .logoutSuccessHandler((request, response, authentication) -> response.setStatus(204)));

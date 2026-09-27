@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/auth")
 public class AuthController {
     public record Configuration(boolean googleEnabled) {}
+    public record Csrf(String token) {}
 
     private final AuthUserRepository users;
     private final boolean googleEnabled;
@@ -26,6 +28,11 @@ public class AuthController {
     @GetMapping("/configuration")
     public Configuration configuration() {
         return new Configuration(googleEnabled);
+    }
+
+    @GetMapping("/csrf")
+    public Csrf csrf(CsrfToken token) {
+        return new Csrf(token.getToken());
     }
 
     @GetMapping("/me")

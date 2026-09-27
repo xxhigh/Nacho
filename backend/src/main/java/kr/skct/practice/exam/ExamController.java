@@ -5,7 +5,12 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.UUID;
+import kr.skct.practice.auth.AuthUserRepository;
+import kr.skct.practice.common.ApiException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -13,49 +18,73 @@ import org.springframework.web.bind.annotation.*;
 public class ExamController {
     private final ExamService exams;
     private final AttemptService attempts;
+    private final AuthUserRepository users;
+    private final boolean googleEnabled;
 
     public record Answer(@NotNull @Size(max = 20) List<@NotNull Integer> selected, boolean flagged) {}
 
-    public ExamController(ExamService exams, AttemptService attempts) { this.exams = exams; this.attempts = attempts; }
+    public ExamController(ExamService exams, AttemptService attempts, AuthUserRepository users,
+                          @Value("${app.auth.google.enabled:false}") boolean googleEnabled) {
+        this.exams = exams;
+        this.attempts = attempts;
+        this.users = users;
+        this.googleEnabled = googleEnabled;
+    }
+
+    private UUID owner(Authentication authentication) {
+        if (!googleEnabled) return null;
+        if (authentication == null || !(authentication.getPrincipal() instanceof OidcUser user)) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다.");
+        }
+        return users.findGoogle(user.getSubject())
+                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "사용자 정보를 찾지 못했습니다."))
+                .id();
+    }
 
     @GetMapping("/exams")
     public List<ExamService.Exam> list() { return exams.list(); }
 
     @PostMapping("/exams/{id}/attempts")
     @ResponseStatus(HttpStatus.CREATED)
-    public AttemptService.Started start(@PathVariable UUID id) { return attempts.start(id); }
+    public AttemptService.Started start(@PathVariable UUID id, Authentication authentication) {
+        return attempts.start(id, owner(authentication));
+    }
 
     @GetMapping("/attempts/{id}")
-    public AttemptService.Attempt get(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token) {
-        return attempts.get(id, token);
+    public AttemptService.Attempt get(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token,
+                                      Authentication authentication) {
+        return attempts.get(id, token, owner(authentication));
     }
 
     @GetMapping("/attempts/{id}/status")
-    public AttemptService.Status status(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token) {
-        return attempts.status(id, token);
+    public AttemptService.Status status(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token,
+                                        Authentication authentication) {
+        return attempts.status(id, token, owner(authentication));
     }
 
     @PutMapping("/attempts/{id}/answers/{questionId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void save(@PathVariable UUID id, @PathVariable UUID questionId, @RequestHeader("X-Attempt-Token") String token,
-                     @Valid @RequestBody Answer answer) {
-        attempts.save(id, token, questionId, answer.selected(), answer.flagged());
+                     @Valid @RequestBody Answer answer, Authentication authentication) {
+        attempts.save(id, token, questionId, answer.selected(), answer.flagged(), owner(authentication));
     }
 
     @PostMapping("/attempts/{id}/sections/{section}/complete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void completeSection(@PathVariable UUID id, @PathVariable int section,
-                                @RequestHeader("X-Attempt-Token") String token) {
-        attempts.completeSection(id, token, section);
+                                @RequestHeader("X-Attempt-Token") String token, Authentication authentication) {
+        attempts.completeSection(id, token, section, owner(authentication));
     }
 
     @PostMapping("/attempts/{id}/submit")
-    public AttemptService.Result submit(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token) {
-        return attempts.submit(id, token);
+    public AttemptService.Result submit(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token,
+                                        Authentication authentication) {
+        return attempts.submit(id, token, owner(authentication));
     }
 
     @GetMapping("/attempts/{id}/result")
-    public AttemptService.Result result(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token) {
-        return attempts.result(id, token);
+    public AttemptService.Result result(@PathVariable UUID id, @RequestHeader("X-Attempt-Token") String token,
+                                        Authentication authentication) {
+        return attempts.result(id, token, owner(authentication));
     }
 }
