@@ -22,7 +22,7 @@ const sectionDefinitions = [
   { number: 5, name: '수열추리', first: 81, last: 100 },
 ]
 const questionsByNumber = computed(() => new Map(result.value?.questions.map(question => [question.number, question]) ?? []))
-const sections = computed(() => sectionDefinitions.map(section => {
+const examSections = computed(() => sectionDefinitions.map(section => {
   const questions = Array.from({ length: 20 }, (_, offset) => questionsByNumber.value.get(section.first + offset))
   return {
     ...section,
@@ -31,6 +31,12 @@ const sections = computed(() => sectionDefinitions.map(section => {
     incorrect: questions.filter(question => question && !question.correct).length,
   }
 }))
+const sections = computed(() => result.value?.mode === 'PRACTICE' ? [{
+  number: 1, name: result.value.title, first: 1, last: result.value.total,
+  questions: result.value.questions,
+  correct: result.value.questions.filter(question => question.correct).length,
+  incorrect: result.value.questions.filter(question => !question.correct).length,
+}] : examSections.value)
 const selectedWrong = computed(() => selectedWrongNumber.value === undefined ? undefined : questionsByNumber.value.get(selectedWrongNumber.value))
 
 async function load() {
@@ -62,12 +68,12 @@ onMounted(load)
   <div v-if="error" class="error" role="alert">{{ error }} <Button variant="link" @click="load">다시 불러오기</Button></div>
   <p v-if="loading" class="empty" role="status">결과를 불러오고 있습니다…</p>
   <template v-else-if="result">
-    <header class="page-heading result-heading"><h1>{{ result.title }}</h1><p>영역별 정답 현황을 확인하고, 틀린 문항을 선택해 풀이를 돌아보세요.</p></header>
+    <header class="page-heading result-heading"><h1>{{ result.title }}</h1><p>{{ result.mode === 'PRACTICE' ? '연습 결과를 확인하고, 틀린 문항을 선택해 풀이를 돌아보세요.' : '영역별 정답 현황을 확인하고, 틀린 문항을 선택해 풀이를 돌아보세요.' }}</p></header>
     <section class="result-summary" aria-label="채점 결과"><div><span>맞힌 문항</span><p class="score">{{ result.score }}<small> / {{ result.total }}</small></p></div><div><span>정답률</span><strong>{{ Math.round(result.score / result.total * 100) }}%</strong></div><div><span>틀리거나 미응답</span><strong>{{ result.total - result.score }}문항</strong></div></section>
 
     <section class="answer-overview" aria-labelledby="answer-overview-heading">
       <div class="answer-overview-head">
-        <h2 id="answer-overview-heading">영역별 문항 결과</h2>
+        <h2 id="answer-overview-heading">{{ result.mode === 'PRACTICE' ? '연습 문항 결과' : '영역별 문항 결과' }}</h2>
         <div class="answer-legend" aria-label="문항 상태 범례"><span class="correct">정답</span><span class="incorrect">오답·미응답</span><span class="unavailable">정보 없음</span></div>
       </div>
       <div class="result-answer-table">

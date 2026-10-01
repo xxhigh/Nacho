@@ -71,4 +71,57 @@ class ContentNormalizerTest {
                 .doesNotContain("extra");
         assertThat(result.content().choices().get(1).content().html()).doesNotContain("class=");
     }
+
+    @Test
+    void quarantinesQuestionWhenConditionHeadingHasNoConditionBody() throws Exception {
+        var normalizer = new ContentNormalizer(null);
+        var result = normalizer.normalize(Json.read("""
+                {"schema_version":2,"question_number":75,"complete":true,"metadata_complete":true,
+                 "question":{"text":"비밀번호에 대한 정보가 다음 <조건>과 같을 때 답은?\\\\\\n\\\\text{<조건>}\\\\\\n\\\\",
+                    "html":"비밀번호에 대한 정보가 다음 <조건>과 같을 때 답은?<br><조건><br>"},
+                 "content":{"text":"","html":"","images":[]},
+                 "choices":[{"number":1,"html":"2981"},{"number":2,"html":"8325"}],"answer":2}
+                """), directory, 75);
+
+        assertThat(result.issues()).contains("조건 내용 누락");
+    }
+
+    @Test
+    void acceptsInlineConditionBodyAfterHeading() throws Exception {
+        var normalizer = new ContentNormalizer(null);
+        var result = normalizer.normalize(Json.read("""
+                {"schema_version":2,"question_number":75,"complete":true,"metadata_complete":true,
+                 "question":{"text":"다음 <조건>을 보고 답하시오. <조건> ㉠ 일의 자리 숫자는 1 또는 5이다.",
+                    "html":"<p>다음 &lt;조건&gt;을 보고 답하시오.</p><p>&lt;조건&gt; ㉠ 일의 자리 숫자는 1 또는 5이다.</p>"},
+                 "choices":[{"number":1,"html":"2981"},{"number":2,"html":"8325"}],"answer":2}
+                """), directory, 75);
+
+        assertThat(result.issues()).doesNotContain("조건 내용 누락");
+    }
+
+    @Test
+    void quarantinesPremiseQuestionWhenPremisesAndMediaAreMissing() throws Exception {
+        var normalizer = new ContentNormalizer(null);
+        var result = normalizer.normalize(Json.read("""
+                {"schema_version":2,"question_number":61,"complete":true,"metadata_complete":true,
+                 "question":{"text":"다음 제시된 전제가 모두 참일 때, 전제들을 통해 내린 결론으로 옳은 것은?",
+                    "html":"다음 제시된 전제가 모두 참일 때, 전제들을 통해 내린 결론으로 옳은 것은?"},
+                 "content":{"text":"","html":"","images":[]},
+                 "choices":[{"number":1,"html":"하나"},{"number":2,"html":"둘"}],"answer":1}
+                """), directory, 61);
+
+        assertThat(result.issues()).contains("조건 내용 누락");
+    }
+
+    @Test
+    void quarantinesUnmappedTexImage() throws Exception {
+        var normalizer = new ContentNormalizer(null);
+        var result = normalizer.normalize(Json.read("""
+                {"schema_version":2,"question_number":81,"complete":true,"metadata_complete":true,
+                 "question":{"text":"수열을 고르시오.","html":"수열을 고르시오.\\\\includegraphics{https://example.test/missing.jpg}"},
+                 "choices":[{"number":1,"html":"1"},{"number":2,"html":"2"}],"answer":1}
+                """), directory, 81);
+
+        assertThat(result.issues()).contains("질문: TeX 이미지 매핑 누락");
+    }
 }

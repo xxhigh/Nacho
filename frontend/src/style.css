@@ -465,6 +465,93 @@ main {
     border-top: 1px solid var(--border);
     padding-inline: var(--space-md);
 }
+.practice-library {
+    display: grid;
+    gap: var(--space-lg);
+    margin-block-start: var(--space-lg);
+}
+.practice-library-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-md);
+}
+.practice-library-head h1 {
+    font-size: var(--text-xl);
+}
+.practice-library-head p {
+    margin-top: var(--space-xs);
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+}
+.practice-subjects {
+    display: grid;
+    gap: var(--space-md);
+}
+.practice-subject-card {
+    border: 1px solid var(--border);
+    background: var(--card);
+}
+.practice-subject-card > header {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-md);
+    border-bottom: 1px solid var(--border);
+}
+.practice-subject-card h2 {
+    font-size: var(--text-base);
+    font-weight: 600;
+}
+.practice-subject-card header p {
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+}
+.practice-subject-icon {
+    inline-size: 40px;
+    block-size: 40px;
+    display: grid;
+    place-items: center;
+    background: var(--muted);
+}
+.practice-types {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 1px;
+    background: var(--border);
+}
+.practice-types button {
+    min-height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    border: 0;
+    padding: var(--space-sm) var(--space-md);
+    background: var(--card);
+    color: var(--foreground);
+    text-align: left;
+    font-size: var(--text-xs);
+    cursor: pointer;
+}
+.practice-types button:not(:disabled):hover {
+    background: var(--muted);
+}
+.practice-types button:disabled {
+    color: var(--muted-foreground);
+    cursor: not-allowed;
+}
+.practice-types strong {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+}
+.classification-note {
+    padding: var(--space-xs) var(--space-md);
+    border-top: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+}
 .button {
     display: inline-flex;
     min-height: 32px;
@@ -746,6 +833,45 @@ dialog p {
     margin-block: var(--space-md);
     max-width: 100%;
     height: auto;
+    cursor: zoom-in;
+}
+.content-block img:focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 3px;
+}
+.content-image-dialog {
+    width: min(96vw, 1440px);
+    max-width: none;
+    max-height: 94dvh;
+    margin: auto;
+    padding: var(--space-xl) var(--space-md) var(--space-md);
+    overflow: auto;
+    border: 1px solid var(--color-exam-rule);
+    background: var(--color-exam-surface);
+    color: var(--color-exam-ink);
+}
+.content-image-dialog::backdrop {
+    background: rgb(0 0 0 / 72%);
+}
+.content-image-dialog button {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    float: right;
+    min-height: 36px;
+    margin: calc(-1 * var(--space-lg)) 0 var(--space-sm);
+    padding-inline: var(--space-md);
+    border: 1px solid var(--color-exam-rule);
+    background: var(--color-exam-surface);
+    color: var(--color-exam-ink);
+    cursor: pointer;
+}
+.content-image-dialog img {
+    display: block;
+    width: auto;
+    max-width: none;
+    height: auto;
+    margin: 0 auto;
 }
 .content-block table {
     border-collapse: collapse;
@@ -1199,6 +1325,67 @@ dialog p {
 .issue-row {
     border-bottom: 1px solid var(--color-rule);
     padding-block: var(--space-md);
+}
+.classification-workspace {
+    display: grid;
+    gap: var(--space-md);
+    margin-top: var(--space-lg);
+}
+.classification-summary {
+    color: var(--color-muted);
+    font-size: var(--text-sm);
+}
+.classification-item {
+    border: 1px solid var(--color-rule);
+    background: var(--color-paper);
+}
+.classification-item > header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-md);
+    padding: var(--space-md);
+    border-bottom: 1px solid var(--color-rule);
+}
+.classification-item > header span {
+    color: var(--color-muted);
+    font-size: var(--text-xs);
+}
+.classification-item h3 {
+    margin-top: var(--space-xs);
+    font-size: var(--text-base);
+}
+.classification-question {
+    display: grid;
+    gap: var(--space-md);
+    padding: var(--space-md);
+}
+.classification-question ol {
+    display: grid;
+    gap: var(--space-xs);
+    list-style: none;
+}
+.classification-question li {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: var(--space-sm);
+    align-items: start;
+}
+.classification-controls {
+    display: grid;
+    grid-template-columns: auto minmax(180px, 1fr) auto;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-md);
+    border-top: 1px solid var(--color-rule);
+    background: var(--color-paper-2);
+}
+.classification-controls select {
+    min-height: 36px;
+    border: 1px solid var(--color-rule);
+    padding-inline: var(--space-sm);
+    background: var(--color-paper);
+    color: var(--color-ink);
 }
 
 @media (hover: hover) {
@@ -1855,7 +2042,7 @@ dialog p {
     overflow-y: auto;
     overscroll-behavior: contain;
 }
-.question-scroll > .content-block {
+.question-scroll > .content-block:not(:has(img)) {
     max-width: 72ch;
 }
 .question-scroll > .content-block + .content-block {
@@ -1869,9 +2056,9 @@ dialog p {
     margin-block: var(--space-xs);
 }
 .question-scroll > .content-block img {
-    max-height: min(38dvh, 360px);
     width: auto;
-    object-fit: contain;
+    max-width: 100%;
+    max-height: none;
 }
 .exam-choices {
     min-width: 0;
@@ -2060,40 +2247,6 @@ dialog p {
 .memo-editor:focus-visible {
     box-shadow: inset 0 0 0 1px var(--color-focus);
 }
-.drawing-colors {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2xs);
-}
-.color-swatch {
-    inline-size: 28px;
-    block-size: 28px;
-    min-height: 28px;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: 0;
-    background: transparent;
-    justify-content: center;
-    align-content: center;
-}
-.color-swatch span {
-    inline-size: 16px;
-    block-size: 16px;
-    display: block;
-    border: 1px solid color-mix(in oklch, var(--swatch-color), white 30%);
-    border-radius: 50%;
-    background: var(--swatch-color);
-}
-.color-swatch[aria-pressed="true"] {
-    border-color: var(--color-exam-ink);
-    background: var(--color-exam-panel);
-}
-.color-swatch:focus-visible {
-    outline: 1px solid var(--color-focus);
-    outline-offset: 1px;
-}
 .drawing-canvas {
     display: block;
     width: 100%;
@@ -2137,7 +2290,7 @@ dialog p {
     cursor: pointer;
 }
 .calculator-keys button:nth-child(17) {
-    grid-column: span 3;
+    grid-column: span 2;
 }
 .exam-console dialog .primary {
     background: var(--color-exam-accent);

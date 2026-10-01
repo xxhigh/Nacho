@@ -35,6 +35,9 @@ public class ContentNormalizer {
         if (source.path("question_number").asInt() != number) issues.add("폴더와 문항 번호 불일치");
         var question = block(source.path("question"), folder, "질문", true, issues);
         var passage = block(source.path("content"), folder, "지문", true, issues);
+        if (hasMissingCondition(source.path("question"), source.path("content"))) {
+            issues.add("조건 내용 누락");
+        }
         List<Choice> choices = new ArrayList<>();
         Set<Integer> numbers = new HashSet<>();
         for (var choice : source.path("choices")) {
@@ -62,6 +65,29 @@ public class ContentNormalizer {
                 answers.stream().distinct().sorted().toList(), issues.stream().distinct().toList());
     }
 
+    /**
+     * Some source pages expose the condition heading as text while rendering the
+     * actual condition box separately. If the collector misses that box, the old
+     * completeness check accepted an unusable question because the prompt and
+     * choices were still non-empty.
+     */
+    private boolean hasMissingCondition(JsonNode question, JsonNode passage) {
+        String text = question.path("text").asText(question.path("html").asText(""));
+        boolean hasSupportingContent = !passage.path("text").asText("").isBlank()
+                || !passage.path("html").asText("").isBlank()
+                || !question.path("images").isEmpty() || !passage.path("images").isEmpty();
+        if (!hasSupportingContent && (text.contains("제시된 전제가 모두 참") || text.contains("전제들을 통해"))) {
+            return true;
+        }
+        int marker = Math.max(text.lastIndexOf("<조건>"), text.lastIndexOf("&lt;조건&gt;"));
+        if (marker < 0 || hasSupportingContent) {
+            return false;
+        }
+        int markerLength = text.startsWith("&lt;조건&gt;", marker) ? "&lt;조건&gt;".length() : "<조건>".length();
+        String tail = text.substring(marker + markerLength).replaceAll("[\\\\{}\\s,.;]+", "");
+        return tail.isBlank();
+    }
+
     private Block block(JsonNode node, Path folder, String label, boolean mediaRequired, List<String> issues) throws IOException {
         Map<String, String> urls = new HashMap<>();
         List<String> localUrls = new ArrayList<>();
@@ -82,6 +108,9 @@ public class ContentNormalizer {
             localUrls.add(url);
         }
         String raw = node.path("html").asText("");
+        if (mediaRequired && raw.contains("\\includegraphics") && urls.isEmpty()) {
+            issues.add(label + ": TeX 이미지 매핑 누락");
+        }
         Document document = Jsoup.parseBodyFragment(raw);
         if (raw.isBlank()) document.body().text(node.path("text").asText(""));
         Set<String> used = new HashSet<>();

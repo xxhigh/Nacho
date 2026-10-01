@@ -16,6 +16,7 @@ import java.util.UUID;
 import kr.skct.practice.exam.AttemptService;
 import kr.skct.practice.exam.ExamController;
 import kr.skct.practice.exam.ExamService;
+import kr.skct.practice.exam.PracticeService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +42,7 @@ class ExamApiSecurityTest {
     @Autowired MockMvc mvc;
     @MockitoBean ExamService exams;
     @MockitoBean AttemptService attempts;
+    @MockitoBean PracticeService practice;
     @MockitoBean GoogleOidcUserService oidcUsers;
     @MockitoBean AuthUserRepository users;
 

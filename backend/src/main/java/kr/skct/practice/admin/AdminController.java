@@ -1,10 +1,13 @@
 package kr.skct.practice.admin;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import kr.skct.practice.common.ApiException;
 import kr.skct.practice.common.Json;
 import kr.skct.practice.importer.QuestionImporter;
@@ -23,9 +26,14 @@ public class AdminController {
     private final QuestionImporter importer;
     private final MediaService media;
     private final JdbcClient jdbc;
+    private final AdminClassificationService classifications;
 
-    public AdminController(@Value("${app.admin-token}") String token, QuestionImporter importer, MediaService media, JdbcClient jdbc) {
+    public record ClassificationRequest(@NotBlank String typeKey) {}
+
+    public AdminController(@Value("${app.admin-token}") String token, QuestionImporter importer, MediaService media,
+                           JdbcClient jdbc, AdminClassificationService classifications) {
         this.token = token; this.importer = importer; this.media = media; this.jdbc = jdbc;
+        this.classifications = classifications;
     }
 
     private void authorize(String supplied) {
@@ -49,6 +57,21 @@ public class AdminController {
                 WHERE NOT q.ready ORDER BY e.source_key DESC, q.question_number
                 """).query((rs, n) -> Map.<String, Object>of("title", rs.getString("title"), "sourceKey", rs.getString("source_key"),
                         "number", rs.getInt("question_number"), "issues", Json.read(rs.getString("issues")))).list();
+    }
+
+    @GetMapping("/classifications/unclassified")
+    public AdminClassificationService.Page unclassified(@RequestHeader("X-Admin-Token") String supplied,
+            @RequestParam(defaultValue = "") String subject, @RequestParam(defaultValue = "20") int limit) {
+        authorize(supplied);
+        return classifications.unclassified(subject, limit);
+    }
+
+    @PutMapping("/questions/{id}/classification")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void classify(@RequestHeader("X-Admin-Token") String supplied, @PathVariable UUID id,
+                         @Valid @RequestBody ClassificationRequest request) {
+        authorize(supplied);
+        classifications.classify(id, request.typeKey());
     }
 
     @PostMapping(value = "/media", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

@@ -14,6 +14,7 @@ const router = createRouter({
   routes: [
     { path: '/login', component: () => import('./views/LoginView.vue') },
     { path: '/', component: () => import('./views/ExamsView.vue') },
+    { path: '/practice', component: () => import('./views/PracticeView.vue') },
     { path: '/history', component: () => import('./views/HistoryView.vue') },
     { path: '/attempts/:id', component: () => import('./views/AttemptView.vue') },
     { path: '/results/:id', component: () => import('./views/ResultView.vue') },

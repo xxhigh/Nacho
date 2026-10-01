@@ -4,6 +4,7 @@
 .git
 .venv
 .local
+.pnpm-store
 .env
 .env.*
 !*.example

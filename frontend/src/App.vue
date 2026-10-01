@@ -28,6 +28,7 @@ const mobileAccessMedia = window.matchMedia(MOBILE_ACCESS_QUERY)
 const currentPage = computed(() => {
   if (route.path === '/admin') return '문항 관리'
   if (route.path === '/history') return '응시기록'
+  if (route.path === '/practice') return '과목·유형별 연습'
   if (route.path.startsWith('/results/')) return '응시 결과'
   return '시험 연습'
 })
@@ -99,6 +100,10 @@ onBeforeUnmount(() => {
           <RouterLink v-if="!mobileHistoryOnly" to="/" :class="{ active: route.path === '/' }" aria-label="시험 연습">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H20v15H6.5A2.5 2.5 0 0 1 4 16.5v-10Z" /><path d="M4 16.5A2.5 2.5 0 0 1 6.5 14H20M8 8h8" /></svg>
             <span class="nav-text">시험 연습</span>
+          </RouterLink>
+          <RouterLink v-if="!mobileHistoryOnly" to="/practice" :class="{ active: route.path === '/practice' }" aria-label="과목·유형별 연습">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM9 8h6M9 12h6M9 16h3" /></svg>
+            <span class="nav-text">과목·유형별 연습</span>
           </RouterLink>
           <RouterLink to="/history" :class="{ active: route.path === '/history' || route.path.startsWith('/results/') }" aria-label="응시기록">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></svg>

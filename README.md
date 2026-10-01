@@ -51,7 +51,7 @@ docker compose down
 
 첫 실행과 백엔드 재시작 시 전체 데이터를 재검증합니다. 시험/문항은 원본 폴더명과 번호로 갱신되고 이미지는 내용 해시로 중복 저장을 피합니다. 한 회차는 하나의 DB 트랜잭션으로 처리되며 실패하면 해당 회차 변경 전체가 롤백됩니다.
 
-`/admin`에서 `.env`의 `ADMIN_TOKEN`을 입력하면 수동 재가져오기, 검수 목록 조회, 이미지 업로드가 가능합니다. 키는 브라우저 저장소에 보관하지 않습니다. 업로드는 JPEG/PNG/GIF/WebP, 파일당 10MB까지 지원합니다. 업로드 응답의 `/api/media/{id}` URL로 이미지를 확인할 수 있습니다. 문항에 새 이미지를 연결하는 편집 기능은 아직 없습니다.
+`/admin`에서 `.env`의 `ADMIN_TOKEN`을 입력하면 수동 재가져오기, 검수 목록 조회, 미분류 문항의 유형 지정, 이미지 업로드가 가능합니다. 키는 브라우저 저장소에 보관하지 않습니다. 운영 환경의 키는 Secret Manager의 `nacho-admin-token`에서 주입합니다. 업로드는 JPEG/PNG/GIF/WebP, 파일당 10MB까지 지원합니다. 업로드 응답의 `/api/media/{id}` URL로 이미지를 확인할 수 있습니다. 문항에 새 이미지를 연결하는 편집 기능은 아직 없습니다.
 
 가져오기 대상은 `<시험폴더>/<문항번호>/source.json`의 스키마 버전 2입니다. 원본 `problems.json`, `progress.json`, `screenshot.png`는 공개하지 않습니다. 질문·지문·보기의 필수 이미지 누락, 잘못된 정답, 수집 미완료 문항은 검수 대상으로 저장하고 출제에서 제외합니다. 해설 편집기에 남은 임시 GIF는 같은 풀이가 텍스트·TeX로 존재하면 제거하고 출제합니다. HTML은 허용 태그만 남기고 실제 문제 이미지는 로컬 미디어 ID로 변환합니다. 재검수 내역은 [이미지 누락 재검수](docs/CONTENT_REVIEW.md)에 있습니다.
 
@@ -123,6 +123,8 @@ capture_question_images.py 기존 수집 스크립트
 | API                                                   | 역할                                                |
 | ----------------------------------------------------- | --------------------------------------------------- |
 | `GET /api/exams`                                      | 출제 가능 문항 수와 검수 문항 수를 포함한 시험 목록 |
+| `GET /api/practice/catalog`                           | 과목·세부 유형별 출제 가능 문항 수 조회              |
+| `POST /api/practice/attempts`                         | 과목 또는 유형에서 최대 100문항의 무제한 연습 생성   |
 | `POST /api/exams/{id}/attempts`                       | 응시 생성, 응시 ID와 비밀 토큰 반환                 |
 | `GET /api/attempts/{id}`                              | 현재 영역 문제·영역 마감 시각·전체 진행 상태 조회   |
 | `GET /api/attempts/{id}/status`                       | 응시기록에서 서버의 제출 완료 여부와 점수 확인      |
@@ -133,7 +135,11 @@ capture_question_images.py 기존 수집 스크립트
 | `GET /api/media/{id}`                                 | 이미지 제공                                         |
 | `POST /api/admin/imports`                             | 서버에 마운트된 원본 재가져오기                     |
 | `GET /api/admin/issues`                               | 검수 목록                                           |
+| `GET /api/admin/classifications/unclassified`         | 수열추리를 제외한 미분류 문항과 유형 선택지 조회    |
+| `PUT /api/admin/questions/{id}/classification`        | 문항 유형을 수동 분류로 저장                        |
 | `POST /api/admin/media`                               | `multipart/form-data`의 `file` 이미지 업로드        |
+
+과목 분류는 문항 번호(1–20, 21–40, 41–60, 61–80, 81–100)를 기준으로 저장합니다. 세부 유형은 질문·지문·해설 텍스트의 보수적인 규칙으로 자동 분류하며, 확실하지 않은 문항은 `question_type_key`를 비웁니다. 미분류 문항은 별도 연습 묶음으로 풀거나 관리자 화면에서 수동 분류할 수 있습니다. 수열추리의 실제 수열은 현재 원본과 DB에서 이미지로만 제공되므로 유형별·미분류 연습을 제공하지 않고 과목 연습만 제공합니다. 사람이 검수한 유형은 `classification_source = 'MANUAL'`로 저장되어 재가져오기와 자동 분류에서 보존됩니다.
 
 Google 로그인이 활성화되면 시험 목록·응시·결과·이미지 API는 로그인 세션을 요구하며, 미인증 조회에는 401을 반환합니다. 브라우저는 `GET /api/auth/csrf`로 세션의 CSRF 토큰을 받은 뒤 변경 요청에 `X-CSRF-TOKEN` 헤더를 붙입니다. 토큰이 없는 변경 요청은 403입니다. 새 응시 기록에는 로그인 사용자 ID를 저장하며, 조회·저장·제출·결과 조회에는 같은 사용자와 `X-Attempt-Token`을 모두 요구합니다. 관리자 API에는 별도로 `X-Admin-Token` 헤더가 필요합니다. 브라우저 응시기록 목록도 현재 계정의 항목만 표시합니다. 여러 기기 간 기록 동기화는 아직 구현되지 않았습니다. Google 로그인을 끈 로컬 개발 모드에서는 기존처럼 시험 API를 인증 없이 사용할 수 있습니다.
 
@@ -228,9 +234,9 @@ gcloud artifacts repositories create nacho \
 
 - 프로젝트: `roles/cloudsql.client`
 - 이미지 버킷: `roles/storage.objectUser`
-- DB 비밀번호와 Google OAuth 자격 증명 Secret 각각: `roles/secretmanager.secretAccessor`
+- DB 비밀번호, Google OAuth 자격 증명, 관리자 키 Secret 각각: `roles/secretmanager.secretAccessor`
 
-Secret Manager에는 기본적으로 `nacho-db-password`, `nacho-google-client-id`, `nacho-google-client-secret` 세 Secret이 있어야 합니다. 평문 값이나 서비스 계정 키 파일은 저장소와 컨테이너 이미지에 넣지 마세요.
+Secret Manager에는 기본적으로 `nacho-db-password`, `nacho-google-client-id`, `nacho-google-client-secret`, `nacho-admin-token` 네 Secret이 있어야 합니다. 평문 값이나 서비스 계정 키 파일은 저장소와 컨테이너 이미지에 넣지 마세요.
 
 빌드에는 전용 `nacho-build` 서비스 계정을 사용합니다. 이 계정에는 Artifact Registry 저장소 단위 Writer, 전용 비공개 소스 버킷의 Object Viewer, 프로젝트의 Logging Log Writer만 부여합니다. 소스 버킷은 7일 후 삭제 수명 주기 정책을 사용합니다. 빌드를 제출하는 사용자는 이 서비스 계정에 대한 Service Account User 권한이 필요합니다.
 
@@ -254,7 +260,7 @@ set +a
 
 `APP_BASE_URL`이 비어 있으면 스크립트가 첫 배포의 Cloud Run URL을 조회해 OAuth URL을 교정한 두 번째 리비전을 배포합니다. 출력된 `/login/oauth2/code/google` 주소를 Google OAuth의 승인된 리디렉션 URI에 등록하세요. `deploy/gcp/env.local`은 실제 비밀값을 담지는 않지만 환경별 식별자가 들어가므로 커밋하지 않는 것을 권장합니다.
 
-배포 스크립트는 안전한 기본값으로 공개 접근을 설정하지 않습니다. 현재 시험 서비스 `https://nacho-tjyx5wi2nq-du.a.run.app`는 Cloud Run Invoker IAM 검사를 비활성화해 공개했으며, Google 브라우저 로그인이 정상 동작함을 확인했습니다. 앱의 시험 API는 로그인 세션을 요구하고 관리자 API는 비활성화되어 있습니다. 재배포 후에는 공개 설정이 유지되는지 확인하고, 필요하면 `gcloud run services update nacho --project nacho-509304 --region asia-northeast3 --no-invoker-iam-check`를 다시 실행하세요. 공개 접근을 되돌리려면 같은 명령의 마지막 옵션을 `--invoker-iam-check`로 바꾸세요. 과거 기록의 계정 연결 정책은 아직 미결입니다.
+배포 템플릿은 Cloud Run Invoker IAM 검사를 비활성화해 공개 접근을 유지합니다. 현재 시험 서비스는 `https://nacho-tjyx5wi2nq-du.a.run.app`이며 Google 브라우저 로그인이 정상 동작함을 확인했습니다. 앱의 시험 API는 로그인 세션을 요구하고 관리자 API는 별도의 `nacho-admin-token` Secret을 요구합니다. 공개 접근을 되돌리려면 `gcloud run services update nacho --project nacho-509304 --region asia-northeast3 --invoker-iam-check`를 실행하고 템플릿의 `run.googleapis.com/invoker-iam-disabled` annotation도 제거하세요. 과거 기록의 계정 연결 정책은 아직 미결입니다.
 
 배포 템플릿은 최대 인스턴스 5개와 인스턴스당 DB 연결 5개를 기본으로 하므로 최대 25개 연결을 사용합니다. Cloud SQL 연결 한도에 맞춰 두 값을 함께 조정하세요. 새 Cloud SQL DB에는 Flyway가 스키마를 만들지만 문항 데이터와 기존 이미지 객체는 자동 이전되지 않습니다.
 

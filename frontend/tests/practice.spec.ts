@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 
 const exam = {
   id: '00000000-0000-0000-0000-000000000001', title: '2026 상반기 모의고사 1회', sourceKey: '2026_상_1',
@@ -89,6 +90,89 @@ test('시험 목록은 작은 화면에서도 넘치지 않고 검색과 시작 
   await expect(page.getByRole('dialog')).not.toBeVisible()
 })
 
+test('과목과 세부 유형을 골라 20문항 연습을 시작한다', async ({ page }) => {
+  const startedId = '00000000-0000-0000-0000-000000000020'
+  const mediaId = '00000000-0000-0000-0000-000000000041'
+  const now = new Date().toISOString()
+  await page.route(`**/api/media/${mediaId}`, route => route.fulfill({
+    contentType: 'image/jpeg',
+    body: readFileSync(new URL('../../question_images/2024_하_3/61/attachment_10021.jpg', import.meta.url)),
+  }))
+  await page.route('**/api/practice/catalog', route => route.fulfill({ json: [
+    {
+      key: 'verbal-comprehension', name: '언어이해', count: 220, unclassifiedCount: 8,
+      types: [
+        { key: 'topic', name: '주제파악', count: 18 },
+        { key: 'title', name: '제목찾기', count: 0 },
+        { key: 'unclassified', name: '미분류', count: 8 },
+      ],
+    },
+    {
+      key: 'sequence-reasoning', name: '수열추리', count: 220, unclassifiedCount: 220,
+      types: [{ key: 'arithmetic-geometric', name: '등차등비수열', count: 0 }],
+    },
+  ] }))
+  await page.route('**/api/practice/attempts', async route => {
+    expect(await route.request().postDataJSON()).toEqual({ subjectKey: 'verbal-comprehension', typeKey: 'topic', count: 18 })
+    await route.fulfill({ status: 201, json: { id: startedId, token: 'p'.repeat(64) } })
+  })
+  await page.route(`**/api/attempts/${startedId}`, route => route.fulfill({ json: {
+    id: startedId, examId: null, mode: 'PRACTICE', title: '언어이해 · 주제파악', serverTime: now, startedAt: now,
+    deadlineAt: '2027-09-29T00:00:00.000Z', sectionStartedAt: now, sectionDeadlineAt: '2027-09-29T00:00:00.000Z',
+    sectionDurationMinutes: 0, currentSection: 1, currentSectionName: '언어이해 · 주제파악', totalQuestions: 1,
+    answeredCount: 0, submittedAt: null, score: null,
+    sections: [{ number: 1, key: 'practice', name: '언어이해 · 주제파악', firstQuestion: 1, lastQuestion: 1, questionCount: 1, answeredCount: 0, status: 'current' }],
+    questions: [{
+      id: 'latex-question', number: 1, sourceNumber: 61, sourceTitle: '2024 하반기 모의고사 3회', selected: [], flagged: false, multiple: false,
+      content: {
+        question: { html: `\\text{전체의 }\\dfrac{1}{2}\\text{은 얼마인가?}<p>&lt;조건&gt;</p><img src="/api/media/${mediaId}" alt="조건 이미지">`, text: '', formulas: [] },
+        passage: { html: '', text: '', formulas: [] },
+        choices: [
+          { number: 1, content: { html: '\\dfrac{1}{2}', text: '', formulas: [] } },
+          { number: 2, content: { html: '\\dfrac{1}{3}', text: '', formulas: [] } },
+        ],
+      },
+    }],
+  } }))
+
+  await page.goto('/practice')
+  await expect(page.getByRole('heading', { name: '과목·유형별 연습' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '언어이해' })).toBeVisible()
+  const sequenceCard = page.locator('.practice-subject-card').filter({ hasText: '수열추리' })
+  await expect(sequenceCard.getByText('수열추리는 따로 유형별 연습을 제공하지 않습니다.')).toBeVisible()
+  await expect(sequenceCard.locator('.practice-types')).toHaveCount(0)
+  await expect(sequenceCard.getByText('등차등비수열')).toHaveCount(0)
+  await expect(sequenceCard.getByRole('button', { name: /과목 연습/ })).toBeEnabled()
+  await expect(page.getByRole('button', { name: /미분류/ })).toBeEnabled()
+  await expect(page.getByText('자동 분류되지 않은 8문항은 ‘미분류’ 연습에 포함됩니다.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /제목찾기/ })).toBeDisabled()
+  await page.getByRole('button', { name: /주제파악/ }).click()
+  await expect(page).toHaveURL(`/attempts/${startedId}`)
+  await expect(page.getByRole('heading', { name: '문제 1번' })).toBeVisible()
+  await expect(page.locator('.exam-question-panel .katex')).toHaveCount(3)
+  await expect(page.locator('.exam-question-panel')).toContainText('전체의')
+  const conditionImage = page.getByRole('button', { name: '조건 이미지 원본 크기로 확대' })
+  await expect.poll(() => conditionImage.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1704)
+  await expect.poll(() => conditionImage.evaluate((image: HTMLImageElement) => {
+    const block = image.closest('.content-block') as HTMLElement
+    return image.clientWidth / block.clientWidth
+  })).toBeGreaterThan(0.9)
+  await conditionImage.click()
+  await expect(page.getByRole('dialog', { name: '문제 이미지 확대' })).toBeVisible()
+  await page.getByRole('button', { name: '확대 이미지 닫기' }).click()
+  await expect.poll(() => page.locator('.exam-question-panel').evaluate(element => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.textContent?.includes('\\dfrac') && !(node.parentElement?.closest('.katex'))) return false
+    }
+    return true
+  })).toBe(true)
+  await expect.poll(() => page.evaluate(id => {
+    const records = JSON.parse(localStorage.getItem('skct.attempts.v1') ?? '[]') as Array<{ id: string }>
+    return records.some(record => record.id === id)
+  }, startedId)).toBe(true)
+})
+
 test('모바일에서는 응시기록만 접근할 수 있다', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 })
   await page.goto('/')
@@ -116,6 +200,46 @@ test('관리 메뉴는 관리자 계정에만 표시한다', async ({ page }) =>
   await page.goto('/')
   await expect(page.getByRole('navigation').getByRole('link', { name: '문항 관리' })).toBeVisible()
   await expect(page.locator('.exam-library-empty').getByRole('link', { name: '문항 관리' })).toBeVisible()
+})
+
+test('관리자가 미분류 문항을 확인하고 유형을 지정한다', async ({ page }) => {
+  const questionId = '00000000-0000-0000-0000-000000000075'
+  await page.unroute('**/api/auth/me')
+  await page.route('**/api/auth/me', route => route.fulfill({ json: {
+    id: '00000000-0000-0000-0000-000000000200',
+    email: 'admin@example.com', displayName: '관리자', avatarUrl: null, admin: true,
+  } }))
+  await page.route('**/api/admin/classifications/unclassified?limit=20', route => route.fulfill({ json: {
+    total: 1,
+    questions: [{
+      id: questionId, title: '2024 하반기 모의고사 2회', sourceKey: '2024_하_2', number: 75,
+      subjectKey: 'verbal-reasoning', subjectName: '언어추리',
+      content: {
+        question: { html: '<p>다음 조건에 맞는 배열을 고르시오.</p>', text: '', formulas: [] },
+        passage: { html: '<p>A는 B보다 앞에 있다.</p>', text: '', formulas: [] },
+        choices: [
+          { number: 1, content: { html: 'A-B-C', text: '', formulas: [] } },
+          { number: 2, content: { html: 'B-A-C', text: '', formulas: [] } },
+        ],
+      },
+      types: [{ key: 'ordering', name: '배열하기' }, { key: 'matching', name: '매칭' }],
+    }],
+  } }))
+  await page.route(`**/api/admin/questions/${questionId}/classification`, async route => {
+    expect(await route.request().postDataJSON()).toEqual({ typeKey: 'ordering' })
+    await route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/admin')
+  await page.getByLabel('관리자 키').fill('admin-secret')
+  await page.getByRole('button', { name: '미분류 문항 불러오기' }).click()
+  const item = page.locator('.classification-item')
+  await expect(item).toContainText('2024 하반기 모의고사 2회 · 75번')
+  await expect(item).toContainText('다음 조건에 맞는 배열을 고르시오.')
+  await item.getByLabel('문제 유형').selectOption('ordering')
+  await item.getByRole('button', { name: '유형 저장' }).click()
+  await expect(page.locator('.classification-item')).toHaveCount(0)
+  await expect(page.getByText('분류 대기 0문항')).toBeVisible()
 })
 
 test('불러오기 실패와 빈 목록을 구분한다', async ({ page }) => {
@@ -339,18 +463,20 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
   await expect(page.getByText('OMR 답안지')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '이전 문제' })).toHaveCount(0)
   const memo = page.getByLabel('메모 내용')
-  await memo.fill('1번 문제 풀이 메모')
-  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), `skct.attempt.${id}.memo`)).toBe('1번 문제 풀이 메모')
+  await memo.fill('ABC 1번 문제 풀이 메모')
+  await expect(memo).toHaveValue('abc 1번 문제 풀이 메모')
+  await memo.press('Tab')
+  await expect(memo).toBeFocused()
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), `skct.attempt.${id}.memo`)).toBe('abc 1번 문제 풀이 메모')
   await page.reload()
-  await expect(memo).toHaveValue('1번 문제 풀이 메모')
+  await expect(memo).toHaveValue('abc 1번 문제 풀이 메모')
   await page.locator('#memo-panel').getByRole('button', { name: '초기화', exact: true }).click()
   await expect(memo).toHaveValue('')
   await expect.poll(() => page.evaluate(key => localStorage.getItem(key), `skct.attempt.${id}.memo`)).toBeNull()
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.getByRole('tab', { name: '그림판' }).click()
-  await page.getByRole('button', { name: '파란색' }).click()
-  await expect(page.getByRole('button', { name: '파란색' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('group', { name: '그림판 색상' })).toHaveCount(0)
   const canvas = page.getByLabel('그림판 캔버스')
   const canvasBox = await canvas.boundingBox()
   expect(canvasBox).not.toBeNull()
@@ -376,8 +502,9 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
   await page.keyboard.press('Enter')
   await expect(calculatorOutput).toHaveText('15')
   await page.keyboard.press('Backspace')
-  await page.keyboard.press('Escape')
   await expect(calculatorOutput).toHaveText('15')
+  await page.keyboard.press('Escape')
+  await expect(calculatorOutput).toHaveText('1')
   await page.getByRole('button', { name: '계산기 전체 삭제' }).click()
   await expect(calculatorOutput).toHaveText('0')
 
@@ -389,6 +516,10 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
   await expect(calculatorOutput).toHaveText('42')
   await page.getByRole('button', { name: '계산기 전체 삭제' }).click()
   for (const key of ['9', '÷', '3', '=']) await page.getByRole('button', { name: key, exact: true }).click()
+  await expect(calculatorOutput).toHaveText('3')
+  await page.getByRole('button', { name: '계산기 전체 삭제' }).click()
+  await page.getByRole('button', { name: '9', exact: true }).click()
+  await page.getByRole('button', { name: '제곱근' }).click()
   await expect(calculatorOutput).toHaveText('3')
 
   for (const width of [768, 1024, 1440]) {
@@ -404,8 +535,15 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
   await page.locator('.exam-choice').first().click()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(page.getByRole('radio').first()).toBeChecked()
+  await page.getByRole('tab', { name: '메모장' }).click()
+  await memo.fill('NEXT Problem')
+  await page.getByRole('button', { name: '7', exact: true }).click()
+  await page.evaluate(key => localStorage.setItem(key, 'drawing-data'), `skct.attempt.${id}.drawing`)
   await page.getByRole('button', { name: '다음 문제', exact: false }).click()
   await expect(page.getByRole('heading', { name: '문제 2번', exact: true })).toBeVisible()
+  await expect(memo).toHaveValue('')
+  await expect(calculatorOutput).toHaveText('0')
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), `skct.attempt.${id}.drawing`)).toBeNull()
   await page.reload()
   await expect(page.getByRole('heading', { name: '문제 2번', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '이전 문제' })).toHaveCount(0)

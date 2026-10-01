@@ -6,6 +6,7 @@ metadata:
     cloud.googleapis.com/location: ${GCP_REGION}
   annotations:
     run.googleapis.com/ingress: all
+    run.googleapis.com/invoker-iam-disabled: 'true'
 spec:
   template:
     metadata:
@@ -40,6 +41,8 @@ spec:
         - name: backend
           image: ${BACKEND_IMAGE}
           env:
+            - name: DEPLOYMENT_ID
+              value: ${IMAGE_TAG}
             - name: SERVER_PORT
               value: '8081'
             - name: DATABASE_URL
@@ -70,7 +73,10 @@ spec:
             - name: IMPORT_ON_STARTUP
               value: 'false'
             - name: ADMIN_TOKEN
-              value: ''
+              valueFrom:
+                secretKeyRef:
+                  name: ${ADMIN_TOKEN_SECRET}
+                  key: latest
             - name: GOOGLE_AUTH_ENABLED
               value: 'true'
             - name: GOOGLE_CLIENT_ID

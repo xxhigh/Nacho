@@ -18,15 +18,19 @@ import org.springframework.web.bind.annotation.*;
 public class ExamController {
     private final ExamService exams;
     private final AttemptService attempts;
+    private final PracticeService practice;
     private final AuthUserRepository users;
     private final boolean googleEnabled;
 
     public record Answer(@NotNull @Size(max = 20) List<@NotNull Integer> selected, boolean flagged) {}
+    public record PracticeRequest(@NotNull String subjectKey, String typeKey,
+                                  @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(100) int count) {}
 
-    public ExamController(ExamService exams, AttemptService attempts, AuthUserRepository users,
+    public ExamController(ExamService exams, AttemptService attempts, PracticeService practice, AuthUserRepository users,
                           @Value("${app.auth.google.enabled:false}") boolean googleEnabled) {
         this.exams = exams;
         this.attempts = attempts;
+        this.practice = practice;
         this.users = users;
         this.googleEnabled = googleEnabled;
     }
@@ -43,6 +47,15 @@ public class ExamController {
 
     @GetMapping("/exams")
     public List<ExamService.Exam> list() { return exams.list(); }
+
+    @GetMapping("/practice/catalog")
+    public List<PracticeService.SubjectOption> practiceCatalog() { return practice.catalog(); }
+
+    @PostMapping("/practice/attempts")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AttemptService.Started startPractice(@Valid @RequestBody PracticeRequest request, Authentication authentication) {
+        return attempts.startPractice(request.subjectKey(), request.typeKey(), request.count(), owner(authentication));
+    }
 
     @PostMapping("/exams/{id}/attempts")
     @ResponseStatus(HttpStatus.CREATED)

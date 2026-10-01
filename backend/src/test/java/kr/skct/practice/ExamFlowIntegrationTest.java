@@ -66,6 +66,34 @@ class ExamFlowIntegrationTest {
         assertThat(request("POST", "/api/admin/imports", "X-Admin-Token", "integration-admin", "").statusCode()).isEqualTo(200);
         UUID exam = jdbc.sql("SELECT id FROM exams WHERE source_key = :key").param("key", sourceKey).query(UUID.class).single();
         assertThat(jdbc.sql("SELECT count(*) FROM questions WHERE exam_id = :id").param("id", exam).query(Integer.class).single()).isEqualTo(3);
+        assertThat(jdbc.sql("SELECT count(*) FROM questions WHERE exam_id = :id AND subject_key IS NOT NULL")
+                .param("id", exam).query(Integer.class).single()).isEqualTo(3);
+        var unclassifiedPractice = attemptService.startPractice("verbal-comprehension", "unclassified", 20, null);
+        assertThat(attemptService.get(unclassifiedPractice.id(), unclassifiedPractice.token(), null).title())
+                .isEqualTo("언어이해 · 미분류");
+        var unclassified = json(request("GET", "/api/admin/classifications/unclassified?limit=20",
+                "X-Admin-Token", "integration-admin", null));
+        JsonNode classificationTarget = null;
+        for (var candidate : unclassified.path("questions")) {
+            if (candidate.path("sourceKey").asText().equals(sourceKey) && candidate.path("number").asInt() == 1) {
+                classificationTarget = candidate;
+                break;
+            }
+        }
+        assertThat(classificationTarget).isNotNull();
+        String classificationId = classificationTarget.path("id").asText();
+        assertThat(request("PUT", "/api/admin/questions/" + classificationId + "/classification",
+                "X-Admin-Token", "integration-admin", "{\"typeKey\":\"topic\"}").statusCode()).isEqualTo(204);
+        assertThat(jdbc.sql("SELECT question_type_key FROM questions WHERE id = :id")
+                .param("id", UUID.fromString(classificationId)).query(String.class).single()).isEqualTo("topic");
+        assertThat(jdbc.sql("SELECT classification_source FROM questions WHERE id = :id")
+                .param("id", UUID.fromString(classificationId)).query(String.class).single()).isEqualTo("MANUAL");
+        var practice = attemptService.startPractice("verbal-comprehension", null, 20, null);
+        var practiceAttempt = attemptService.get(practice.id(), practice.token(), null);
+        assertThat(practiceAttempt.mode()).isEqualTo("PRACTICE");
+        assertThat(practiceAttempt.questions()).isNotEmpty().hasSizeLessThanOrEqualTo(20);
+        assertThat(practiceAttempt.questions()).allMatch(question -> question.sourceNumber() != null && question.sourceTitle() != null);
+        assertThat(attemptService.submit(practice.id(), practice.token(), null).mode()).isEqualTo("PRACTICE");
         UUID firstUser = UUID.randomUUID(), secondUser = UUID.randomUUID();
         for (UUID userId : List.of(firstUser, secondUser)) {
             jdbc.sql("""
@@ -109,6 +137,8 @@ class ExamFlowIntegrationTest {
         // Changing source answer while an attempt is running must not alter its grading.
         fixture(sourceKey, 1, "", 2);
         assertThat(request("POST", "/api/admin/imports", "X-Admin-Token", "integration-admin", "").statusCode()).isEqualTo(200);
+        assertThat(jdbc.sql("SELECT question_type_key FROM questions WHERE id = :id")
+                .param("id", UUID.fromString(classificationId)).query(String.class).single()).isEqualTo("topic");
         var result = json(request("POST", "/api/attempts/" + id + "/submit", "X-Attempt-Token", token, ""));
         assertThat(result.path("score").asInt()).isEqualTo(1);
         assertThat(result.path("submittedAt").isNull()).isFalse();
