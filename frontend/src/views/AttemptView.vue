@@ -3,8 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { api, ApiError, errorMessage } from '../api'
 import { markSubmitted, tokenHeader } from '../sessions'
-import type { Attempt, Question, Result } from '../types'
+import type { Attempt, Question, QuestionTiming, Result } from '../types'
 import ContentBlock from '../components/ContentBlock.vue'
+import { formatSolvingTime } from '@/lib/time'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -17,6 +18,8 @@ const attempt = ref<Attempt>()
 const index = ref(0)
 const loading = ref(true)
 const saving = ref(false)
+const timingBusy = ref(false)
+const questionElapsedMillis = ref(0)
 const transitioning = ref(false)
 const submitting = ref(false)
 const error = ref('')
@@ -42,6 +45,8 @@ const sectionAnswered = computed(() => attempt.value?.questions.filter(q => q.se
 const sectionUnanswered = computed(() => (attempt.value?.questions.length ?? 0) - sectionAnswered.value)
 const progress = computed(() => attempt.value?.totalQuestions ? Math.round(attempt.value.answeredCount / attempt.value.totalQuestions * 100) : 0)
 const isPractice = computed(() => attempt.value?.mode === 'PRACTICE')
+const isExamPractice = computed(() => attempt.value?.mode === 'EXAM_PRACTICE')
+const waitingForSection = computed(() => isExamPractice.value && attempt.value?.sectionStartedAt === null)
 const timeLabel = computed(() => `${Math.floor(remaining.value / 60).toString().padStart(2, '0')}:${(remaining.value % 60).toString().padStart(2, '0')}`)
 const isFinalSection = computed(() => isPractice.value || attempt.value?.currentSection === 5)
 const localQuestionNumber = computed(() => question.value && section.value ? question.value.number - section.value.firstQuestion + 1 : index.value + 1)
@@ -49,6 +54,8 @@ let interval: ReturnType<typeof setInterval> | undefined
 let serverAtLoad = 0
 let performanceAtLoad = 0
 let transitionCheckedForSection = 0
+let questionServerAtLoad = 0
+let questionPerformanceAtLoad = 0
 let drawing = false
 let drawingObserver: ResizeObserver | undefined
 let drawingRestored = false
@@ -325,14 +332,75 @@ async function load() {
     else index.value = Math.max(index.value, savedPosition(data.currentSection, data.questions.length))
     serverAtLoad = Date.parse(data.serverTime)
     performanceAtLoad = performance.now()
-    remaining.value = data.mode === 'PRACTICE' ? 1 : Math.max(0, Math.ceil((Date.parse(data.sectionDeadlineAt) - serverAtLoad) / 1000))
+    questionServerAtLoad = serverAtLoad
+    questionPerformanceAtLoad = performanceAtLoad
+    updateQuestionTime()
+    remaining.value = data.mode === 'PRACTICE' ? 1 : data.sectionDeadlineAt === null
+      ? data.sectionDurationMinutes * 60
+      : Math.max(0, Math.ceil((Date.parse(data.sectionDeadlineAt) - serverAtLoad) / 1000))
     transitionCheckedForSection = remaining.value ? 0 : data.currentSection
   } catch (e) { error.value = errorMessage(e) }
   finally { loading.value = false }
 }
 
+function updateQuestionTime() {
+  const q = question.value
+  if (q?.completedAt && q.elapsedMillis != null) {
+    questionElapsedMillis.value = q.elapsedMillis
+    return
+  }
+  let now = questionServerAtLoad + performance.now() - questionPerformanceAtLoad
+  if (!isPractice.value && attempt.value?.sectionDeadlineAt) now = Math.min(now, Date.parse(attempt.value.sectionDeadlineAt))
+  questionElapsedMillis.value = q?.openedAt ? Math.max(0, now - Date.parse(q.openedAt)) : 0
+}
+
+async function initializeQuestionTiming() {
+  const q = question.value
+  if (!q || loading.value || waitingForSection.value || timingBusy.value) return
+  if (q.openedAt) { updateQuestionTime(); return }
+  timingBusy.value = true
+  try {
+    const data = await api<QuestionTiming>(`/attempts/${id}/questions/${q.id}/start`, {
+      method: 'POST', headers: tokenHeader(id),
+    })
+    if (question.value?.id === q.id) {
+      Object.assign(question.value, data)
+      questionServerAtLoad = Date.parse(data.serverTime)
+      questionPerformanceAtLoad = performance.now()
+      updateQuestionTime()
+    }
+  } catch (e) {
+    error.value = errorMessage(e)
+    if (e instanceof ApiError && e.status === 409) await load()
+  } finally {
+    timingBusy.value = false
+    if (question.value?.id !== q.id) void initializeQuestionTiming()
+  }
+}
+
+async function finishQuestionTiming(q: Question) {
+  if (!q.selected.length || q.completedAt) return true
+  timingBusy.value = true
+  error.value = ''
+  try {
+    const data = await api<QuestionTiming>(`/attempts/${id}/questions/${q.id}/complete`, {
+      method: 'POST', headers: tokenHeader(id),
+    })
+    Object.assign(q, data)
+    updateQuestionTime()
+    return true
+  } catch (e) {
+    error.value = errorMessage(e)
+    if (e instanceof ApiError && e.status === 409) await load()
+    return false
+  } finally {
+    timingBusy.value = false
+    if (question.value?.id !== q.id) void initializeQuestionTiming()
+  }
+}
+
 async function save(q: Question, selected: number[], flagged = q.flagged) {
-  if (saving.value || transitioning.value || submitting.value || (!isPractice.value && remaining.value === 0)) return
+  if (saving.value || timingBusy.value || !q.openedAt || transitioning.value || submitting.value || waitingForSection.value || (!isPractice.value && remaining.value === 0)) return
   const previous = { selected: q.selected, flagged: q.flagged }
   q.selected = selected
   q.flagged = flagged
@@ -366,8 +434,23 @@ function select(number: number) {
   if (question.value) void save(question.value, selectedFor(question.value, number))
 }
 
+async function startSection() {
+  if (!attempt.value || !waitingForSection.value || transitioning.value) return
+  transitioning.value = true
+  error.value = ''
+  try {
+    await api<void>(`/attempts/${id}/sections/${attempt.value.currentSection}/start`, {
+      method: 'POST', headers: tokenHeader(id),
+    })
+    await load()
+  } catch (e) {
+    error.value = errorMessage(e)
+    if (e instanceof ApiError && e.status === 409) await load()
+  } finally { transitioning.value = false }
+}
+
 async function completeSection() {
-  if (!attempt.value || saving.value || transitioning.value || submitting.value) return
+  if (!attempt.value || saving.value || timingBusy.value || transitioning.value || submitting.value || waitingForSection.value) return
   if (isFinalSection.value) {
     sectionDialog.value?.close()
     submitDialog.value?.showModal()
@@ -388,7 +471,7 @@ async function completeSection() {
 }
 
 async function submit() {
-  if (saving.value || transitioning.value || submitting.value) return
+  if (saving.value || timingBusy.value || transitioning.value || submitting.value) return
   submitting.value = true
   error.value = ''
   try {
@@ -403,7 +486,8 @@ async function submit() {
 }
 
 function tick() {
-  if (!attempt.value || attempt.value.mode === 'PRACTICE') return
+  updateQuestionTime()
+  if (!attempt.value || attempt.value.mode === 'PRACTICE' || !attempt.value.sectionDeadlineAt) return
   const elapsed = performance.now() - performanceAtLoad
   remaining.value = Math.max(0, Math.ceil((Date.parse(attempt.value.sectionDeadlineAt) - serverAtLoad - elapsed) / 1000))
   if (!remaining.value && transitionCheckedForSection !== attempt.value.currentSection && !saving.value && !transitioning.value) {
@@ -412,9 +496,10 @@ function tick() {
   }
 }
 
-function nextQuestion() {
-  if (!attempt.value) return
+async function nextQuestion() {
+  if (!attempt.value || saving.value || timingBusy.value || transitioning.value || submitting.value) return
   if (index.value < attempt.value.questions.length - 1) {
+    if (question.value && !await finishQuestionTiming(question.value)) return
     resetQuestionTools()
     index.value++
     localStorage.setItem(positionKey(attempt.value.currentSection), String(index.value))
@@ -427,19 +512,21 @@ function changeFont(delta: number) {
 }
 
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (saving.value || transitioning.value || submitting.value) { event.preventDefault(); event.returnValue = '' }
+  if (saving.value || timingBusy.value || transitioning.value || submitting.value) { event.preventDefault(); event.returnValue = '' }
 }
 
 function onVisibility() {
-  if (document.visibilityState === 'visible' && !saving.value && !transitioning.value && !submitting.value) void load()
+  if (document.visibilityState === 'visible' && !saving.value && !timingBusy.value && !transitioning.value && !submitting.value) void load()
 }
+
+watch(() => [question.value?.id, loading.value], () => { void initializeQuestionTiming() }, { flush: 'post' })
 
 watch(memo, value => value ? localStorage.setItem(memoKey, value) : localStorage.removeItem(memoKey))
 watch(toolTab, tab => {
   if (tab === 'drawing') void nextTick(initializeDrawingCanvas)
 })
 
-onBeforeRouteLeave(() => !saving.value || window.confirm('답안을 저장 중입니다. 저장 완료 전에 이동할까요?'))
+onBeforeRouteLeave(() => (!saving.value && !timingBusy.value) || window.confirm('풀이 기록을 저장 중입니다. 저장 완료 전에 이동할까요?'))
 onMounted(async () => {
   await load()
   interval = setInterval(tick, 500)
@@ -459,11 +546,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="error" class="exam-alert" role="alert">{{ error }} <Button v-if="!attempt" variant="link" @click="load">다시 불러오기</Button></div>
+  <div v-if="error" class="exam-alert" role="alert">{{ error }} <Button v-if="!attempt" variant="link" @click="load">다시 불러오기</Button><Button v-else-if="question && !question.openedAt" variant="link" :disabled="timingBusy" @click="initializeQuestionTiming">시간 측정 다시 시작</Button></div>
   <p v-if="loading && !attempt" class="exam-loading" role="status">시험을 불러오고 있습니다…</p>
   <div v-else-if="attempt" class="exam-console" :class="{ 'is-saving': saving }">
     <header class="exam-topbar">
-      <div class="exam-identity"><Badge class="exam-badge">{{ isPractice ? '유형 연습' : '실전 모의고사' }}</Badge><h1>{{ attempt.title }}</h1></div>
+      <div class="exam-identity"><Badge class="exam-badge">{{ isPractice ? '유형 연습' : isExamPractice ? '회차 연습' : '실전 모의고사' }}</Badge><h1>{{ attempt.title }}</h1></div>
       <div class="exam-progress" aria-label="전체 진행률">
         <span>진행률: {{ attempt.answeredCount }}/{{ attempt.totalQuestions }} 문항 ({{ progress }}%)</span>
         <Progress :model-value="progress" />
@@ -471,22 +558,33 @@ onBeforeUnmount(() => {
       <div class="exam-top-actions">
         <div v-if="!isPractice" class="topbar-timer" :class="{ urgent: remaining < 300 }" role="timer" aria-label="현재 영역 남은 시간"><span>{{ attempt.currentSectionName }}</span><strong>{{ timeLabel }}</strong></div>
         <div v-else class="topbar-timer practice-untimed"><span>연습 모드</span><strong>시간 제한 없음</strong></div>
-        <Button class="section-submit" :aria-label="`${attempt.currentSectionName} ${isPractice ? '연습 제출' : isFinalSection ? '시험 제출' : '영역 제출'}`" :disabled="saving || transitioning || submitting" @click="sectionDialog?.showModal()">{{ isPractice ? '연습 제출' : isFinalSection ? '시험 제출' : '영역 제출' }}</Button>
+        <Button class="section-submit" :aria-label="`${attempt.currentSectionName} ${isPractice ? '연습 제출' : isFinalSection ? '시험 제출' : '영역 제출'}`" :disabled="saving || timingBusy || transitioning || submitting || waitingForSection" @click="sectionDialog?.showModal()">{{ isPractice ? '연습 제출' : isFinalSection ? '시험 제출' : '영역 제출' }}</Button>
       </div>
     </header>
 
     <div v-if="loading" class="section-refresh" role="status">영역을 전환하고 있습니다…</div>
+    <section v-else-if="waitingForSection" class="section-start-panel" aria-labelledby="section-start-heading">
+      <Badge variant="outline">{{ attempt.currentSection }} / 5 과목</Badge>
+      <h2 id="section-start-heading">{{ attempt.currentSectionName }}</h2>
+      <p>{{ section?.questionCount ?? 0 }}문항 · {{ attempt.sectionDurationMinutes }}분</p>
+      <p>시작 버튼을 누르면 문제 풀이와 시간 측정이 시작됩니다.</p>
+      <Button :disabled="transitioning" :aria-busy="transitioning" :aria-label="`${attempt.currentSectionName} 시작`" @click="startSection">{{ transitioning ? '시작 중…' : '시작' }}</Button>
+    </section>
     <div v-else-if="question" class="exam-workspace">
       <Card as="section" class="exam-question-panel gap-0 py-0" aria-labelledby="question-heading" :style="{ '--question-scale': `${fontScale}%` }">
         <header class="question-panel-head">
           <div><span>{{ attempt.currentSectionName }}</span><h2 id="question-heading">문제 {{ question.number }}번</h2><small v-if="isPractice && question.sourceTitle">{{ question.sourceTitle }} · 원문 {{ question.sourceNumber }}번</small></div>
+          <div class="question-time-summary">
+            <span>최단 풀이 시간: {{ formatSolvingTime(question.fastestElapsedMillis) }}</span>
+            <span role="timer" aria-label="이번 문제 풀이 시간">이번 풀이 시간: {{ formatSolvingTime(questionElapsedMillis) }}</span>
+          </div>
           <div class="font-controls" aria-label="문제 글자 크기"><span>글자 크기</span><Button variant="outline" size="icon" :disabled="fontScale === 90" aria-label="글자 작게" @click="changeFont(-10)">−</Button><Button variant="outline" size="icon" :disabled="fontScale === 120" aria-label="글자 크게" @click="changeFont(10)">＋</Button></div>
         </header>
 
         <div class="question-scroll">
           <ContentBlock :block="question.content.passage" />
           <ContentBlock :block="question.content.question" />
-          <fieldset class="exam-choices" :disabled="saving || transitioning || submitting || (!isPractice && remaining === 0)">
+          <fieldset class="exam-choices" :disabled="saving || timingBusy || !question.openedAt || transitioning || submitting || (!isPractice && remaining === 0)">
             <legend class="sr-only">답안 선택</legend>
             <label v-for="choice in question.content.choices" :key="choice.number" class="exam-choice" :class="{ selected: question.selected.includes(choice.number) }">
               <input :type="question.multiple ? 'checkbox' : 'radio'" :name="`question-${question.id}`" :value="choice.number" :checked="question.selected.includes(choice.number)" @change="select(choice.number)" />
@@ -497,7 +595,7 @@ onBeforeUnmount(() => {
 
         <footer class="question-footer">
           <span><strong>{{ localQuestionNumber }}</strong> / {{ attempt.questions.length }} 문항</span>
-          <Button class="exam-button primary" :disabled="saving || transitioning" @click="nextQuestion">{{ index === attempt.questions.length - 1 ? (isPractice ? '연습 마치기' : '영역 마치기') : '다음 문제' }} <span aria-hidden="true">→</span></Button>
+          <Button class="exam-button primary" :disabled="saving || timingBusy || !question.openedAt || transitioning || submitting" @click="nextQuestion">{{ index === attempt.questions.length - 1 ? (isPractice ? '연습 마치기' : '영역 마치기') : '다음 문제' }} <span aria-hidden="true">→</span></Button>
         </footer>
       </Card>
 

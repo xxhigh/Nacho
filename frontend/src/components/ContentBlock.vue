@@ -9,13 +9,19 @@ const props = defineProps<{ block?: Block }>()
 const root = ref<HTMLElement>()
 const imageDialog = ref<HTMLDialogElement>()
 const expandedImage = ref<{ src: string; alt: string }>()
-const latexPattern = /\\(?:d?frac|tfrac|sqrt|text|mathrm|mathbf|mathit|operatorname|Big|big|left|right|overline|underline|vec|sum|prod|lim|log|ln|sin|cos|tan|cdot|times|div|pm|mp|leq|geq|neq|approx|infty|angle)|(?:^|[^\\])[_^](?:\{|\d|[A-Za-z])/
+const latexPattern = /\\(?:d?frac|tfrac|sqrt|text|mathrm|mathbf|mathit|operatorname|Big|big|left|right|overline|underline|vec|sum|prod|lim|log|ln|sin|cos|tan|cdot|times|div|pm|mp|leq|geq|neq|approx|infty|angle|includegraphics)|(?:^|[^\\])[_^](?:\{|\d|[A-Za-z])/
+
+function isEscaped(source: string, index: number) {
+  let slashes = 0
+  while (index > 0 && source[--index] === '\\') slashes++
+  return slashes % 2 === 1
+}
 
 function closingBrace(source: string, opening: number) {
   let depth = 0
   for (let index = opening; index < source.length; index++) {
-    if (source[index] === '{' && source[index - 1] !== '\\') depth++
-    else if (source[index] === '}' && source[index - 1] !== '\\' && --depth === 0) return index
+    if (source[index] === '{' && !isEscaped(source, index)) depth++
+    else if (source[index] === '}' && !isEscaped(source, index) && --depth === 0) return index
   }
   return -1
 }
@@ -24,7 +30,10 @@ function plainTexText(source: string): string {
   let value = source
   for (let start = value.indexOf('\\text{'); start >= 0; start = value.indexOf('\\text{')) {
     const end = closingBrace(value, start + 5)
-    if (end < 0) break
+    if (end < 0) {
+      value = value.slice(0, start) + plainTexText(value.slice(start + 6))
+      break
+    }
     value = value.slice(0, start) + plainTexText(value.slice(start + 6, end)) + value.slice(end + 1)
   }
   return value
@@ -62,37 +71,92 @@ function closeImage() {
 function renderLegacyLatex(node: Text) {
   const source = node.data.trim()
   if (!source || !latexPattern.test(source)) return
-  if (!source.includes('\\text{')) {
-    node.replaceWith(katexSpan(source))
-    return
-  }
-
   const fragment = document.createDocumentFragment()
   let cursor = 0
-  while (cursor < source.length) {
-    if (source.startsWith('\\text{', cursor)) {
-      const end = closingBrace(source, cursor + 5)
-      if (end < 0) { fragment.append(source.slice(cursor)); break }
-      fragment.append(plainTexText(source.slice(cursor + 6, end)))
-      cursor = end + 1
-      continue
-    }
-    const image = source.slice(cursor).match(/^\\includegraphics(?:\[[^\]]*])?\{[^}]*}/)
-    if (image) { cursor += image[0].length; continue }
-    const spacing = source.slice(cursor).match(/^(?:\\\\|\\[,!;:]|\\ |\s)+/)
-    if (spacing) {
-      if (fragment.childNodes.length && cursor + spacing[0].length < source.length) fragment.append(document.createElement('br'))
-      cursor += spacing[0].length
-      continue
-    }
-    const nextText = source.indexOf('\\text{', cursor)
-    const nextImage = source.indexOf('\\includegraphics', cursor)
-    const candidates = [nextText, nextImage].filter(index => index >= 0)
-    const end = candidates.length ? Math.min(...candidates) : source.length
-    const math = source.slice(cursor, end).replace(/(?:\\\\|\\[,!;:]|\\ )+$/g, '').trim()
-    if (math) fragment.append(katexSpan(math))
-    cursor = end > cursor ? end : cursor + 1
+  let mathStart = 0
+  let depth = 0
+
+  function appendMath(end: number) {
+    const math = source.slice(mathStart, end).trim()
+    if (!math || !math.replace(/\\[,!;:]|\\ |\s/g, '')) return
+    if (/[가-힣]/.test(math) && !latexPattern.test(math)) {
+      // Some imported prose has an orphaned closing brace from an editor's TeX wrapper.
+      let braces = 0
+      const prose = math.split('').filter((character, index) => {
+        if (isEscaped(math, index)) return true
+        if (character === '{') braces++
+        if (character === '}') {
+          if (braces === 0) return false
+          braces--
+        }
+        return true
+      }).join('')
+      fragment.append(prose)
+    } else fragment.append(katexSpan(math))
   }
+
+  while (cursor < source.length) {
+    // Text inside a fraction or another grouped expression belongs to that formula.
+    if (depth === 0 && source.startsWith('\\text{', cursor)) {
+      const end = closingBrace(source, cursor + 5)
+      if (end < 0) {
+        appendMath(cursor)
+        fragment.append(plainTexText(source.slice(cursor + 6)))
+        mathStart = source.length
+        break
+      }
+      appendMath(cursor)
+      const prose = document.createTextNode(plainTexText(source.slice(cursor + 6, end)))
+      fragment.append(prose)
+      renderLegacyLatex(prose)
+      cursor = end + 1
+      mathStart = cursor
+      continue
+    }
+    if (depth === 0) {
+      const rest = source.slice(cursor)
+      const image = rest.match(/^\\includegraphics(?:\[[^\]]*])?\{[^}]*}/)
+      const lineBreak = rest.match(/^(?:\\\\)+(?:\s*\[\d*\.?\d+(?:em|ex|pt|px|cm|mm)\])?/)
+      if (image || lineBreak) {
+        appendMath(cursor)
+        if (lineBreak && fragment.childNodes.length && fragment.lastChild?.nodeName !== 'BR') {
+          fragment.append(document.createElement('br'))
+        }
+        cursor += (image ?? lineBreak)![0].length
+        mathStart = cursor
+        continue
+      }
+    }
+    if (source[cursor] === '{' && !isEscaped(source, cursor)) depth++
+    else if (source[cursor] === '}' && !isEscaped(source, cursor)) depth = Math.max(0, depth - 1)
+    cursor++
+  }
+  appendMath(source.length)
+  node.replaceWith(fragment)
+}
+
+// Legacy line breaks must be removed before auto-render: the final slash in
+// \\\\[0.5em] would otherwise be mistaken for a display-math delimiter.
+function renderLegacyBreaks(node: Text) {
+  const source = node.data
+  const fragment = document.createDocumentFragment()
+  let start = 0
+  let cursor = 0
+  let depth = 0
+  while (cursor < source.length) {
+    const lineBreak = depth === 0 ? source.slice(cursor).match(/^(?:\\\\)+(?:\s*\[\d*\.?\d+(?:em|ex|pt|px|cm|mm)\])?/) : null
+    if (lineBreak) {
+      fragment.append(source.slice(start, cursor), document.createElement('br'))
+      cursor += lineBreak[0].length
+      start = cursor
+      continue
+    }
+    if (source[cursor] === '{' && !isEscaped(source, cursor)) depth++
+    else if (source[cursor] === '}' && !isEscaped(source, cursor)) depth = Math.max(0, depth - 1)
+    cursor++
+  }
+  if (!start) return
+  fragment.append(source.slice(start))
   node.replaceWith(fragment)
 }
 
@@ -125,18 +189,12 @@ watch(() => props.block, async () => {
     })
   }
   root.value.replaceChildren(fragment.content)
-  const textWalker = document.createTreeWalker(root.value, NodeFilter.SHOW_TEXT)
-  const rawTextNodes: Text[] = []
-  for (let node = textWalker.nextNode(); node; node = textWalker.nextNode()) rawTextNodes.push(node as Text)
-  for (const node of rawTextNodes) {
-    if (!node.parentElement?.closest('.math-inline, .math-display, .katex')) renderLegacyLatex(node)
-  }
   const mathSpans = Array.from(root.value.querySelectorAll<HTMLElement>('span'))
   for (const element of mathSpans) {
     if (element.dataset.katexRendered || element.closest('.katex')) continue
     const source = element.textContent?.trim() ?? ''
     const markedAsMath = element.classList.contains('math-inline') || element.classList.contains('math-display')
-    if (!source || (!markedAsMath && !latexPattern.test(source))) continue
+    if (!source || !markedAsMath) continue
     katex.render(source, element, {
       displayMode: element.classList.contains('math-display'),
       throwOnError: false,
@@ -144,12 +202,25 @@ watch(() => props.block, async () => {
       maxExpand: 1000,
     })
   }
+  const breakWalker = document.createTreeWalker(root.value, NodeFilter.SHOW_TEXT)
+  const breakNodes: Text[] = []
+  for (let node = breakWalker.nextNode(); node; node = breakWalker.nextNode()) breakNodes.push(node as Text)
+  for (const node of breakNodes) {
+    if (!node.parentElement?.closest('.math-inline, .math-display, .katex')) renderLegacyBreaks(node)
+  }
   renderMathInElement(root.value, {
     delimiters: [{ left: '$$', right: '$$', display: true }, { left: '\\[', right: '\\]', display: true }, { left: '\\(', right: '\\)', display: false }],
     throwOnError: false,
     trust: false,
     maxExpand: 1000,
+    ignoredClasses: ['katex'],
   })
+  const textWalker = document.createTreeWalker(root.value, NodeFilter.SHOW_TEXT)
+  const rawTextNodes: Text[] = []
+  for (let node = textWalker.nextNode(); node; node = textWalker.nextNode()) rawTextNodes.push(node as Text)
+  for (const node of rawTextNodes) {
+    if (!node.parentElement?.closest('.math-inline, .math-display, .katex')) renderLegacyLatex(node)
+  }
 }, { immediate: true })
 </script>
 

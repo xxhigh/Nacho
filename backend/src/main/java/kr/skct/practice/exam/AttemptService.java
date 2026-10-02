@@ -31,7 +31,8 @@ public class AttemptService {
 
     public record Started(UUID id, String token) {}
     public record Question(UUID id, int number, Integer sourceNumber, String sourceTitle, JsonNode content,
-                           List<Integer> selected, boolean flagged, boolean multiple) {}
+                           List<Integer> selected, boolean flagged, boolean multiple, Instant openedAt, Instant completedAt,
+                           Long elapsedMillis, Long fastestElapsedMillis) {}
     public record Section(int number, String key, String name, int firstQuestion, int lastQuestion,
                           int questionCount, int answeredCount, String status) {}
     public record Attempt(UUID id, UUID examId, String mode, String title, Instant serverTime, Instant startedAt,
@@ -39,14 +40,16 @@ public class AttemptService {
                           int sectionDurationMinutes, int currentSection, String currentSectionName,
                           int totalQuestions, int answeredCount, Instant submittedAt, Integer score,
                           List<Section> sections, List<Question> questions) {}
+    public record QuestionTiming(Instant serverTime, Instant openedAt, Instant completedAt, Long elapsedMillis) {}
     public record Status(UUID id, Instant submittedAt, Integer score) {}
     public record Review(UUID id, int number, Integer sourceNumber, String sourceTitle, JsonNode content,
                          List<Integer> selected, List<Integer> answers,
-                         boolean correct, JsonNode explanation, JsonNode tips) {}
+                         boolean correct, JsonNode explanation, JsonNode tips, Long elapsedMillis) {}
     public record Result(UUID id, String mode, String title, int score, int total, Instant submittedAt, List<Review> questions) {}
     private record State(UUID id, UUID examId, String mode, String title, Instant startedAt, Instant deadlineAt,
                          int currentSection, Instant sectionStartedAt, Instant submittedAt,
                          Integer score, String tokenHash, UUID userId) {}
+    private record TimedQuestion(int number, Instant openedAt, Instant completedAt, Long elapsedMillis, boolean answered) {}
     private record Answerable(int number, JsonNode content, JsonNode answers) {}
     private record SectionCount(int number, int questions, int answered) {}
 
@@ -54,6 +57,14 @@ public class AttemptService {
 
     @Transactional
     public Started start(UUID examId, UUID userId) {
+        return start(examId, userId, "EXAM");
+    }
+
+    @Transactional
+    public Started start(UUID examId, UUID userId, String mode) {
+        if (!Set.of("EXAM", "EXAM_PRACTICE").contains(mode)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "지원하지 않는 시험 모드입니다.");
+        }
         boolean exists = jdbc.sql("SELECT EXISTS(SELECT 1 FROM exams WHERE id = :id)").param("id", examId)
                 .query(Boolean.class).single();
         if (!exists) throw new ApiException(HttpStatus.NOT_FOUND, "시험을 찾을 수 없습니다.");
@@ -63,10 +74,12 @@ public class AttemptService {
         String token = HexFormat.of().formatHex(bytes);
         Instant now = clock.instant();
         jdbc.sql("""
-                INSERT INTO attempts(id, exam_id, user_id, token_hash, started_at, deadline_at, current_section, section_started_at)
-                VALUES (:id, :exam, :userId, :hash, :start, :deadline, 1, :start)
+                INSERT INTO attempts(id, exam_id, user_id, token_hash, started_at, deadline_at, current_section, section_started_at, attempt_mode)
+                VALUES (:id, :exam, :userId, :hash, :start, :deadline, 1, :sectionStart, :mode)
                 """).param("id", id).param("exam", examId).param("userId", userId).param("hash", hash(token))
                 .param("start", java.sql.Timestamp.from(now))
+                .param("sectionStart", mode.equals("EXAM_PRACTICE") ? null : java.sql.Timestamp.from(now))
+                .param("mode", mode)
                 .param("deadline", java.sql.Timestamp.from(now.plus(ExamSections.TOTAL_DURATION_MINUTES, ChronoUnit.MINUTES))).update();
         int count = jdbc.sql("""
                 INSERT INTO attempt_questions(attempt_id, question_id, question_number, public_content, answers,
@@ -146,14 +159,22 @@ public class AttemptService {
         var definition = practice ? new ExamSections.Definition(1, "practice", state.title(), 1, Integer.MAX_VALUE)
                 : ExamSections.byNumber(state.currentSection());
         List<Question> questions = jdbc.sql("""
-                SELECT * FROM attempt_questions
-                WHERE attempt_id = :id AND question_number BETWEEN :first AND :last
-                ORDER BY question_number
-                """).param("id", id).param("first", definition.firstQuestion()).param("last", definition.lastQuestion())
+                SELECT aq.*,
+                       (SELECT min(previous.elapsed_millis)
+                        FROM attempt_questions previous JOIN attempts history ON history.id = previous.attempt_id
+                        WHERE previous.question_id = aq.question_id AND history.id <> :id
+                          AND history.user_id IS NOT DISTINCT FROM :userId
+                          AND previous.completed_at IS NOT NULL AND previous.selected <> '[]'::jsonb
+                       ) AS fastest_elapsed_millis
+                FROM attempt_questions aq
+                WHERE aq.attempt_id = :id AND aq.question_number BETWEEN :first AND :last
+                ORDER BY aq.question_number
+                """).param("id", id).param("userId", userId).param("first", definition.firstQuestion()).param("last", definition.lastQuestion())
                 .query((rs, n) -> new Question(rs.getObject("question_id", UUID.class), rs.getInt("question_number"),
                         rs.getObject("source_question_number", Integer.class), rs.getString("source_exam_title"),
                         Json.read(rs.getString("public_content")), integers(Json.read(rs.getString("selected"))), rs.getBoolean("flagged"),
-                        Json.read(rs.getString("answers")).size() > 1)).list();
+                        Json.read(rs.getString("answers")).size() > 1, instant(rs, "opened_at"), instant(rs, "completed_at"),
+                        rs.getObject("elapsed_millis", Long.class), rs.getObject("fastest_elapsed_millis", Long.class))).list();
         if (practice) {
             int answered = (int) questions.stream().filter(value -> !value.selected().isEmpty()).count();
             var sections = List.of(new Section(1, "practice", state.title(), 1, questions.size(),
@@ -180,10 +201,67 @@ public class AttemptService {
         }).toList();
         int total = counts.stream().mapToInt(SectionCount::questions).sum();
         int answered = counts.stream().mapToInt(SectionCount::answered).sum();
-        Instant sectionDeadline = state.sectionStartedAt().plus(ExamSections.DURATION_MINUTES, ChronoUnit.MINUTES);
+        Instant sectionDeadline = state.sectionStartedAt() == null ? null
+                : state.sectionStartedAt().plus(ExamSections.DURATION_MINUTES, ChronoUnit.MINUTES);
         return new Attempt(id, state.examId(), state.mode(), state.title(), clock.instant(), state.startedAt(), state.deadlineAt(),
                 state.sectionStartedAt(), sectionDeadline, ExamSections.DURATION_MINUTES, state.currentSection(), definition.name(),
-                total, answered, state.submittedAt(), state.score(), sections, questions);
+                total, answered, state.submittedAt(), state.score(), sections,
+                state.sectionStartedAt() == null ? List.of() : questions);
+    }
+
+    @Transactional
+    public QuestionTiming startQuestion(UUID id, String token, UUID questionId, UUID userId) {
+        State state = advanceExpiredSections(authorize(id, token, userId));
+        currentTimedQuestion(state, questionId);
+        jdbc.sql("UPDATE attempt_questions SET opened_at = :opened WHERE attempt_id = :id AND question_id = :question AND opened_at IS NULL")
+                .param("opened", java.sql.Timestamp.from(clock.instant())).param("id", id).param("question", questionId).update();
+        return timing(timedQuestion(id, questionId));
+    }
+
+    @Transactional
+    public QuestionTiming completeQuestion(UUID id, String token, UUID questionId, UUID userId) {
+        State state = advanceExpiredSections(authorize(id, token, userId));
+        TimedQuestion question = currentTimedQuestion(state, questionId);
+        if (question.openedAt() == null || !question.answered()) {
+            throw new ApiException(HttpStatus.CONFLICT, "문제를 시작하고 답안을 선택한 후 풀이 시간을 저장할 수 있습니다.");
+        }
+        finalizeQuestionTiming(id, questionId, clock.instant());
+        return timing(timedQuestion(id, questionId));
+    }
+
+    private QuestionTiming timing(TimedQuestion question) {
+        return new QuestionTiming(clock.instant(), question.openedAt(), question.completedAt(), question.elapsedMillis());
+    }
+
+    private TimedQuestion timedQuestion(UUID id, UUID questionId) {
+        return jdbc.sql("""
+                SELECT question_number, opened_at, completed_at, elapsed_millis, selected <> '[]'::jsonb AS answered
+                FROM attempt_questions WHERE attempt_id = :id AND question_id = :question
+                """).param("id", id).param("question", questionId)
+                .query((rs, n) -> new TimedQuestion(rs.getInt("question_number"), instant(rs, "opened_at"),
+                        instant(rs, "completed_at"), rs.getObject("elapsed_millis", Long.class), rs.getBoolean("answered")))
+                .optional().orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "이 시험의 문항이 아닙니다."));
+    }
+
+    private TimedQuestion currentTimedQuestion(State state, UUID questionId) {
+        if (state.submittedAt() != null) throw new ApiException(HttpStatus.CONFLICT, "시험이 종료되었습니다. 결과를 확인해주세요.");
+        requireSectionStarted(state);
+        TimedQuestion question = timedQuestion(state.id(), questionId);
+        if (!state.mode().equals("PRACTICE") && !ExamSections.byNumber(state.currentSection()).contains(question.number())) {
+            throw new ApiException(HttpStatus.CONFLICT, "현재 영역의 문항만 풀이 시간을 측정할 수 있습니다.");
+        }
+        return question;
+    }
+
+    private void finalizeQuestionTiming(UUID id, UUID questionId, Instant completed) {
+        jdbc.sql("""
+                UPDATE attempt_questions
+                SET completed_at = GREATEST(opened_at, CAST(:completed AS timestamptz)),
+                    elapsed_millis = GREATEST(0, floor(extract(epoch FROM (CAST(:completed AS timestamptz) - opened_at)) * 1000))::bigint
+                WHERE attempt_id = :id AND (CAST(:question AS uuid) IS NULL OR question_id = :question)
+                  AND opened_at IS NOT NULL AND completed_at IS NULL AND selected <> '[]'::jsonb
+                """).param("completed", java.sql.Timestamp.from(completed)).param("id", id)
+                .param("question", questionId).update();
     }
 
     @Transactional
@@ -192,6 +270,7 @@ public class AttemptService {
         if (state.submittedAt() != null) {
             throw new ApiException(HttpStatus.CONFLICT, "시험이 종료되었습니다. 결과를 확인해주세요.");
         }
+        requireSectionStarted(state);
         var row = jdbc.sql("SELECT question_number, public_content, answers FROM attempt_questions WHERE attempt_id = :id AND question_id = :question")
                 .param("id", id).param("question", questionId).query((rs, n) -> new Answerable(rs.getInt("question_number"),
                         Json.read(rs.getString("public_content")), Json.read(rs.getString("answers"))))
@@ -226,8 +305,33 @@ public class AttemptService {
         if (section != state.currentSection() || section >= ExamSections.ALL.size()) {
             throw new ApiException(HttpStatus.CONFLICT, "현재 영역만 제출할 수 있습니다.");
         }
+        requireSectionStarted(state);
+        finalizeQuestionTiming(id, null, clock.instant());
         jdbc.sql("UPDATE attempts SET current_section = current_section + 1, section_started_at = :started WHERE id = :id")
-                .param("started", java.sql.Timestamp.from(clock.instant())).param("id", id).update();
+                .param("started", state.mode().equals("EXAM_PRACTICE") ? null : java.sql.Timestamp.from(clock.instant()))
+                .param("id", id).update();
+    }
+
+    @Transactional
+    public void startSection(UUID id, String token, int section, UUID userId) {
+        State state = advanceExpiredSections(authorize(id, token, userId));
+        if (state.submittedAt() != null) throw new ApiException(HttpStatus.CONFLICT, "시험이 종료되었습니다. 결과를 확인해주세요.");
+        if (!state.mode().equals("EXAM_PRACTICE") || section != state.currentSection()) {
+            throw new ApiException(HttpStatus.CONFLICT, "연습 모드의 현재 영역만 시작할 수 있습니다.");
+        }
+        if (state.sectionStartedAt() != null) return;
+        Instant now = clock.instant();
+        jdbc.sql("UPDATE attempts SET section_started_at = :started, deadline_at = :deadline WHERE id = :id")
+                .param("started", java.sql.Timestamp.from(now))
+                .param("deadline", java.sql.Timestamp.from(now.plus(
+                        (long) (ExamSections.ALL.size() - section + 1) * ExamSections.DURATION_MINUTES, ChronoUnit.MINUTES)))
+                .param("id", id).update();
+    }
+
+    private void requireSectionStarted(State state) {
+        if (state.sectionStartedAt() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "영역 시작 버튼을 눌러주세요.");
+        }
     }
 
     @Transactional
@@ -249,13 +353,13 @@ public class AttemptService {
                     return new Review(rs.getObject("question_id", UUID.class), rs.getInt("question_number"),
                             rs.getObject("source_question_number", Integer.class), rs.getString("source_exam_title"),
                             Json.read(rs.getString("public_content")), selected, answers, selected.equals(answers),
-                            review.path("explanation"), review.path("tips"));
+                            review.path("explanation"), review.path("tips"), rs.getObject("elapsed_millis", Long.class));
                 }).list();
         return new Result(id, state.mode(), state.title(), state.score(), questions.size(), state.submittedAt(), questions);
     }
 
     private State advanceExpiredSections(State state) {
-        if (state.mode().equals("PRACTICE")) return state;
+        if (state.mode().equals("PRACTICE") || state.sectionStartedAt() == null) return state;
         while (state.submittedAt() == null) {
             Instant sectionDeadline = state.sectionStartedAt().plus(ExamSections.DURATION_MINUTES, ChronoUnit.MINUTES);
             if (clock.instant().isBefore(sectionDeadline)) return state;
@@ -263,14 +367,18 @@ public class AttemptService {
                 finish(state, sectionDeadline);
                 return authorize(state.id(), null, state.userId(), state.tokenHash());
             }
+            finalizeQuestionTiming(state.id(), null, sectionDeadline);
             jdbc.sql("UPDATE attempts SET current_section = current_section + 1, section_started_at = :started WHERE id = :id")
-                    .param("started", java.sql.Timestamp.from(sectionDeadline)).param("id", state.id()).update();
+                    .param("started", state.mode().equals("EXAM_PRACTICE") ? null : java.sql.Timestamp.from(sectionDeadline))
+                    .param("id", state.id()).update();
             state = authorize(state.id(), null, state.userId(), state.tokenHash());
+            if (state.sectionStartedAt() == null) return state;
         }
         return state;
     }
 
     private void finish(State state, Instant submitted) {
+        finalizeQuestionTiming(state.id(), null, submitted);
         int score = jdbc.sql("SELECT count(*) FROM attempt_questions WHERE attempt_id = :id AND selected = answers")
                 .param("id", state.id()).query(Integer.class).single();
         jdbc.sql("UPDATE attempts SET submitted_at = :submitted, score = :score WHERE id = :id AND submitted_at IS NULL")

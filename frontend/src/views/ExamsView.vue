@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ArrowUpRight, FileText } from '@lucide/vue'
+import { TooltipContent, TooltipProvider, TooltipRoot, TooltipTrigger } from 'reka-ui'
 
 const router = useRouter()
 const exams = ref<Exam[]>([])
@@ -19,6 +20,11 @@ const query = ref('')
 const visible = computed(() => exams.value.filter(exam => `${exam.title} ${exam.sourceKey}`.includes(query.value.trim())))
 const total = computed(() => exams.value.reduce((sum, exam) => sum + exam.questionCount, 0))
 const selected = ref<Exam>()
+const mode = ref<'EXAM' | 'EXAM_PRACTICE'>('EXAM')
+const modes = [
+  { value: 'EXAM', label: '모의', description: '실제 시험처럼 시작과 동시에 시간이 흐르며, 다음 과목도 자동으로 시작됩니다.' },
+  { value: 'EXAM_PRACTICE', label: '연습', description: '시험 시작 후 과목별 시작 버튼을 눌러야 진행됩니다. 시작 전까지 시간이 흐르지 않습니다.' },
+] as const
 const dialog = ref<HTMLDialogElement>()
 const showAdminNavigation = ref(false)
 
@@ -27,14 +33,14 @@ async function load() {
   try { exams.value = await api<Exam[]>('/exams') } catch (e) { error.value = errorMessage(e) }
   finally { loading.value = false }
 }
-function select(exam: Exam) { selected.value = exam; dialog.value?.showModal() }
+function select(exam: Exam) { selected.value = exam; mode.value = 'EXAM'; dialog.value?.showModal() }
 async function start() {
   if (!selected.value || busy.value) return
   busy.value = selected.value.id; error.value = ''
   try {
     const user = await currentUser()
     if (!user) throw new Error('로그인이 필요합니다.')
-    const started = await api<{ id: string; token: string }>(`/exams/${selected.value.id}/attempts`, { method: 'POST' })
+    const started = await api<{ id: string; token: string }>(`/exams/${selected.value.id}/attempts`, { method: 'POST', body: JSON.stringify({ mode: mode.value }) })
     remember({ ...started, title: selected.value.title, createdAt: new Date().toISOString(), submitted: false, ownerId: user.id })
     dialog.value?.close()
     await router.push(`/attempts/${started.id}`)
@@ -70,7 +76,18 @@ onMounted(() => {
     </div>
   </section>
   <dialog ref="dialog" @click="e => { if (e.target === dialog && !busy) dialog?.close() }" @cancel="e => { if (busy) e.preventDefault() }">
-    <template v-if="selected"><h2>{{ selected.title }}</h2><p>{{ selected.questionCount }}문항 · 5개 영역 · 영역별 15분</p><p>영역별 남은 시간은 다음 영역으로 이월되지 않습니다. 시작하면 시간이 흐르며 답안은 자동 저장됩니다.</p>
+    <template v-if="selected"><h2>{{ selected.title }}</h2><p>{{ selected.questionCount }}문항 · 5개 영역 · 영역별 15분</p><div class="exam-mode-selection" role="group" aria-label="문제 풀이 방식">
+        <TooltipProvider :delay-duration="200" disable-hoverable-content>
+          <TooltipRoot v-for="option in modes" :key="option.value">
+            <TooltipTrigger as-child>
+              <Button :variant="mode === option.value ? 'default' : 'outline'" :aria-pressed="mode === option.value" :disabled="!!busy" @click="mode = option.value">{{ option.label }}</Button>
+            </TooltipTrigger>
+            <TooltipContent role="tooltip" class="exam-mode-tooltip" side="top" :side-offset="8" :collision-padding="16">{{ option.description }}</TooltipContent>
+          </TooltipRoot>
+        </TooltipProvider>
+      </div>
+      <p>{{ modes.find(option => option.value === mode)?.description }}</p>
+      <p>영역별 남은 시간은 다음 영역으로 이월되지 않으며, 답안은 자동 저장됩니다.</p>
       <div class="actions"><Button variant="outline" :disabled="!!busy" @click="dialog?.close()">돌아가기</Button><Button :disabled="!!busy" :aria-busy="!!busy" @click="start">{{ busy ? '시작 중…' : '응시 시작' }}</Button></div></template>
   </dialog>
 </template>

@@ -106,7 +106,7 @@ http://localhost:5173 에 접속합니다. Vite는 `/api`를 `localhost:8081`로
 | `GOOGLE_REDIRECT_URI`                      | Google 승인된 리디렉션 URI와 정확히 일치해야 함. Compose 기본값 `http://localhost:8080/login/oauth2/code/google` |
 | `APP_FRONTEND_URL`                         | 로그인 성공·실패 후 돌아갈 프론트엔드 주소                                                                       |
 
-재가져오기는 기존 시험의 기준 시간도 갱신합니다. 시험은 5개 영역 × 15분으로 총 75분이며, 영역 간 남은 시간은 이월되지 않습니다.
+재가져오기는 기존 시험의 기준 시간도 갱신합니다. 시험은 5개 영역 × 15분으로 총 75분이며, 영역 간 남은 시간은 이월되지 않습니다. 회차별 문제 풀이에서 모의·연습 모드를 선택할 수 있습니다. 모의는 시험과 다음 영역이 자동으로 시작되며, 연습은 각 영역의 시작 버튼을 누른 뒤 15분 타이머가 흐릅니다. 연습의 대기 상태는 서버에 저장되어 새로고침하거나 오래 자리를 비워도 시간이 흐르지 않습니다.
 
 ## 구조와 API
 
@@ -125,11 +125,14 @@ capture_question_images.py 기존 수집 스크립트
 | `GET /api/exams`                                      | 출제 가능 문항 수와 검수 문항 수를 포함한 시험 목록 |
 | `GET /api/practice/catalog`                           | 과목·세부 유형별 출제 가능 문항 수 조회              |
 | `POST /api/practice/attempts`                         | 과목 또는 유형에서 최대 100문항의 무제한 연습 생성   |
-| `POST /api/exams/{id}/attempts`                       | 응시 생성, 응시 ID와 비밀 토큰 반환                 |
+| `POST /api/exams/{id}/attempts`                       | `{ "mode": "EXAM" 또는 "EXAM_PRACTICE" }`로 응시 생성 (생략 시 모의)                 |
 | `GET /api/attempts/{id}`                              | 현재 영역 문제·영역 마감 시각·전체 진행 상태 조회   |
 | `GET /api/attempts/{id}/status`                       | 응시기록에서 서버의 제출 완료 여부와 점수 확인      |
+| `POST /api/attempts/{id}/questions/{questionId}/start` | 문제 풀이 시간 측정 시작 (중복·새로고침 시 유지) |
+| `POST /api/attempts/{id}/questions/{questionId}/complete` | 답안이 있는 문제의 풀이 시간 확정 (멱등) |
 | `PUT /api/attempts/{id}/answers/{questionId}`         | `{ "selected": [1], "flagged": false }` 저장        |
-| `POST /api/attempts/{id}/sections/{section}/complete` | 현재 영역 확정 제출 및 다음 영역 시작               |
+| `POST /api/attempts/{id}/sections/{section}/start`    | 회차 연습의 현재 영역 시작 (중복 요청 시 시간 유지) |
+| `POST /api/attempts/{id}/sections/{section}/complete` | 현재 영역 제출, 모의는 다음 영역 시작·연습은 대기               |
 | `POST /api/attempts/{id}/submit`                      | 멱등 제출·채점                                      |
 | `GET /api/attempts/{id}/result`                       | 제출 후 정답·해설 조회                              |
 | `GET /api/media/{id}`                                 | 이미지 제공                                         |
@@ -138,6 +141,8 @@ capture_question_images.py 기존 수집 스크립트
 | `GET /api/admin/classifications/unclassified`         | 수열추리를 제외한 미분류 문항과 유형 선택지 조회    |
 | `PUT /api/admin/questions/{id}/classification`        | 문항 유형을 수동 분류로 저장                        |
 | `POST /api/admin/media`                               | `multipart/form-data`의 `file` 이미지 업로드        |
+
+문제 헤더에는 이전 최단 풀이 시간과 이번 풀이 시간(분:초)을 표시합니다. 문제를 표시할 때 서버에서 측정을 시작하고, 답안을 선택한 문제는 다음 문제로 이동하거나 영역·시험을 실제 제출할 때 시간을 확정합니다. 자동 시간 만료는 영역 마감 시각까지만 기록합니다. 새로고침으로 시작 시각이 초기화되지 않으며, 페이지를 닫거나 다른 탭으로 이동한 시간도 경과 시간에 포함됩니다. 정오답과 관계없이 같은 로그인 사용자의 동일한 원본 문항 기록을 모의·회차 연습·유형 연습 사이에서 비교하며, 현재 응시의 기록은 이전 최단 기록에 포함하지 않습니다. 미응답 문제와 기능 추가 전 기록에는 시간이 없어 ‘없음’으로 표시합니다. 결과 화면에도 문항별 풀이 시간을 표시합니다.
 
 과목 분류는 문항 번호(1–20, 21–40, 41–60, 61–80, 81–100)를 기준으로 저장합니다. 세부 유형은 질문·지문·해설 텍스트의 보수적인 규칙으로 자동 분류하며, 확실하지 않은 문항은 `question_type_key`를 비웁니다. 미분류 문항은 별도 연습 묶음으로 풀거나 관리자 화면에서 수동 분류할 수 있습니다. 수열추리의 실제 수열은 현재 원본과 DB에서 이미지로만 제공되므로 유형별·미분류 연습을 제공하지 않고 과목 연습만 제공합니다. 사람이 검수한 유형은 `classification_source = 'MANUAL'`로 저장되어 재가져오기와 자동 분류에서 보존됩니다.
 
@@ -199,7 +204,7 @@ SESSION_COOKIE_SECURE=true
 
 Cloud Run 서비스 계정에는 **Cloud SQL Client** 역할이 필요합니다. Connector는 애플리케이션 기본 사용자 인증 정보(ADC)를 사용하므로 서비스 계정 키 파일을 컨테이너에 넣지 않습니다. DB 비밀번호는 Secret Manager에서 환경변수로 주입합니다. 운영 DB와 같은 리전에 Cloud Run을 배치하고, 인스턴스 연결 수에 맞춰 `DB_MAX_POOL_SIZE × Cloud Run 최대 인스턴스 수`를 제한하세요.
 
-로그인 세션은 인스턴스 메모리가 아닌 PostgreSQL의 `spring_session`, `spring_session_attributes` 테이블에 저장됩니다. Flyway `V4__jdbc_sessions.sql`이 테이블을 만들며 Spring의 자동 스키마 초기화는 비활성화되어 있습니다. Flyway V5는 응시 기록에 사용자 ID를 추가합니다.
+로그인 세션은 인스턴스 메모리가 아닌 PostgreSQL의 `spring_session`, `spring_session_attributes` 테이블에 저장됩니다. Flyway `V4__jdbc_sessions.sql`이 테이블을 만들며 Spring의 자동 스키마 초기화는 비활성화되어 있습니다. Flyway V5는 응시 기록에 사용자 ID를 추가합니다. 로그인 쿠키 `JSESSIONID`에도 `SESSION_TIMEOUT`과 같은 유효기간(기본 4시간)을 적용하므로 브라우저를 닫았다가 다시 열어도 쿠키가 만료되기 전에는 로그인 상태가 유지됩니다. 서버 세션의 미접속 만료 시간도 기본 4시간이며, 로그아웃하면 쿠키와 서버 세션을 즉시 삭제합니다. 설정 변경 전에 발급된 쿠키는 다시 로그인해야 새 유효기간이 적용됩니다.
 
 ### Cloud Storage 이미지 저장소
 
@@ -309,3 +314,5 @@ set +a
 Cloud SQL Free Trial은 자동 백업·PITR을 제공하지 않습니다. 2026-09-22에 `nacho` DB 전체를 전용 비공개 서울 리전 버킷의 `manual-db-export/20260922T063922Z/nacho.sql.gz`로 일회성 SQL 내보내기 했습니다. 압축 검증과 주요 테이블 행 수 대조를 마쳤으며, 내보내기에만 필요했던 Cloud SQL 서비스 계정의 버킷 쓰기 권한은 회수했습니다. 이 파일에는 Google 사용자와 응시 기록이 포함되므로 외부에 공유하지 마세요. Cloud Storage SQL 사본은 자동 백업이나 PITR을 대체하지 않으며, 실제 복원 시험·주기적 내보내기·보존 기간은 미결입니다. 자세한 상태는 [검증 기록](docs/VERIFICATION.md)을 참고하세요.
 
 추가 정책과 운영 전 남은 작업은 [DECISIONS.md](docs/DECISIONS.md), 데이터 흐름은 [ARCHITECTURE.md](docs/ARCHITECTURE.md)를 참고하세요.
+
+창의수리 유형은 경우의 수와 확률을 **경우의 수 + 확률**로 통합하고 **사칙연산**을 제공합니다. 운영 미분류 문항의 검토 기준과 대상은 [창의수리 분류 기록](docs/creative-math-classification.md)을 참고하세요.

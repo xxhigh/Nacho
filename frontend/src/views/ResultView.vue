@@ -5,6 +5,7 @@ import { api, errorMessage } from '../api'
 import { markSubmitted, tokenHeader } from '../sessions'
 import type { Result, Review } from '../types'
 import ContentBlock from '../components/ContentBlock.vue'
+import { formatSolvingTime } from '@/lib/time'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 
@@ -84,11 +85,12 @@ onMounted(load)
             <tr v-for="group in sections" :key="group.number">
               <th scope="row" class="result-area-cell">{{ group.name }}</th>
               <td><div class="result-question-grid">
-                <template v-for="(question, offset) in group.questions" :key="group.first + offset">
+                <div v-for="(question, offset) in group.questions" :key="group.first + offset" class="result-question-entry">
                   <button v-if="question && !question.correct" type="button" class="result-question-number incorrect" :class="{ selected: selectedWrongNumber === question.number }" :aria-label="`${question.number}번 오답${question.selected.length ? '' : ', 미응답'}`" :aria-pressed="selectedWrongNumber === question.number" @click="selectWrong(question)">{{ question.number }}</button>
                   <span v-else-if="question" class="result-question-number correct" :aria-label="`${question.number}번 정답`">{{ question.number }}</span>
                   <span v-else class="result-question-number unavailable" :aria-label="`${group.first + offset}번 정보 없음`">{{ group.first + offset }}</span>
-                </template>
+                  <small v-if="question" class="result-question-time" :aria-label="`${question.number}번 풀이 시간: ${formatSolvingTime(question.elapsedMillis)}`">{{ formatSolvingTime(question.elapsedMillis) }}</small>
+                </div>
               </div></td>
               <td class="result-count-cell"><span class="correct">정답 {{ group.correct }}</span><span class="incorrect">오답 {{ group.incorrect }}</span></td>
             </tr>
@@ -100,7 +102,7 @@ onMounted(load)
     <section ref="reviewDetail" class="selected-review" tabindex="-1" aria-labelledby="review-heading">
       <div class="selected-review-head"><div><h2 id="review-heading">풀이 돌아보기</h2><p>위의 오답 번호를 선택하면 해당 문항의 문제와 해설이 표시됩니다.</p></div></div>
       <Card v-if="selectedWrong" as="article" class="review-detail-card gap-0 py-0 shadow-none">
-        <header><div><span class="incorrect-text">오답</span><h3>{{ selectedWrong.number }}번 문제</h3></div><p>내 답 {{ selectedWrong.selected.join(', ') || '미응답' }} · 정답 {{ selectedWrong.answers.join(', ') }}</p></header>
+        <header><div><span class="incorrect-text">오답</span><h3>{{ selectedWrong.number }}번 문제</h3></div><p>내 답 {{ selectedWrong.selected.join(', ') || '미응답' }} · 정답 {{ selectedWrong.answers.join(', ') }}<br />풀이 시간: {{ formatSolvingTime(selectedWrong.elapsedMillis) }}</p></header>
         <div class="review-body"><ContentBlock :block="selectedWrong.content.passage" /><ContentBlock :block="selectedWrong.content.question" /><ol class="review-choices"><li v-for="choice in selectedWrong.content.choices" :key="choice.number" :value="choice.number" :class="{ 'correct-answer': selectedWrong.answers.includes(choice.number), 'selected-answer': selectedWrong.selected.includes(choice.number) }"><ContentBlock :block="choice.content" /></li></ol>
           <div class="explanation"><h3>해설</h3><ContentBlock v-if="selectedWrong.explanation?.html" :block="selectedWrong.explanation" /><p v-else>등록된 해설이 없습니다. 정답을 참고해 풀이를 복습해주세요.</p><template v-if="selectedWrong.tips?.html"><h3>풀이 팁</h3><ContentBlock :block="selectedWrong.tips" /></template></div></div>
       </Card>

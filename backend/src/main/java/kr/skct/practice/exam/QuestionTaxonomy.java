@@ -21,11 +21,11 @@ public final class QuestionTaxonomy {
             new Subject("creative-math", "창의수리", 41, 60, List.of(
                     new Type("distance-speed-time", "거리 속력 시간 문제"), new Type("concentration-ratio", "농도와 비율"),
                     new Type("cost-profit", "비용(원가, 이익)"), new Type("work-rate", "일률"),
-                    new Type("counting", "경우의 수"), new Type("probability", "확률"))),
+                    new Type("counting-probability", "경우의 수 + 확률"), new Type("arithmetic", "사칙연산"))),
             new Subject("verbal-reasoning", "언어추리", 61, 80, List.of(
-                    new Type("proposition", "명제추리"), new Type("ordering", "배열하기"),
-                    new Type("bundling", "묶기"), new Type("grouping", "그룹구성"),
-                    new Type("connecting", "연결하기"), new Type("matching", "매칭"),
+                    new Type("proposition", "명제추리"), new Type("ordering", "줄 세우기"),
+                    new Type("table", "테이블"), new Type("ox-filling", "O, X 채우기"),
+                    new Type("seating", "자리배치"), new Type("information-organization", "정보정리"),
                     new Type("truth-game", "진실게임"))),
             // Sequence questions are predominantly image-based and cannot be classified reliably.
             // They are intentionally offered only as a whole-subject practice set.
@@ -42,6 +42,18 @@ public final class QuestionTaxonomy {
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("지원하지 않는 문항 번호입니다."));
     }
     public static Type type(Subject subject, String key) {
-        return subject == null ? null : subject.types().stream().filter(value -> value.key().equals(key)).findFirst().orElse(null);
+        if (subject == null) return null;
+        String resolvedKey = subject.key().equals("creative-math") && ("counting".equals(key) || "probability".equals(key))
+                ? "counting-probability" : key;
+        if (subject.key().equals("verbal-reasoning") && key != null) {
+            resolvedKey = switch (key) {
+                case "bundling" -> "ox-filling";
+                case "grouping", "matching" -> "table";
+                case "connecting" -> "information-organization";
+                default -> key;
+            };
+        }
+        String canonicalKey = resolvedKey;
+        return subject.types().stream().filter(value -> value.key().equals(canonicalKey)).findFirst().orElse(null);
     }
 }

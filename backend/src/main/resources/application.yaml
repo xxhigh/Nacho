@@ -24,6 +24,7 @@ server:
       timeout: ${SESSION_TIMEOUT:4h}
       cookie:
         name: JSESSIONID
+        max-age: ${SESSION_TIMEOUT:4h}
         http-only: true
         secure: ${SESSION_COOKIE_SECURE:false}
         same-site: lax

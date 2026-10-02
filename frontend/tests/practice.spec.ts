@@ -7,6 +7,20 @@ const exam = {
 }
 
 test.beforeEach(async ({ page }) => {
+  if (process.env.E2E_REAL_API !== 'true') {
+    const started = new Map<string, string>()
+    await page.route('**/api/attempts/*/questions/*/start', route => {
+      const key = route.request().url().replace(/\/start$/, '')
+      if (!started.has(key)) started.set(key, new Date().toISOString())
+      return route.fulfill({ json: { serverTime: new Date().toISOString(), openedAt: started.get(key), completedAt: null, elapsedMillis: null } })
+    })
+    await page.route('**/api/attempts/*/questions/*/complete', route => {
+      const key = route.request().url().replace(/\/complete$/, '')
+      const now = new Date().toISOString()
+      return route.fulfill({ json: { serverTime: now, openedAt: started.get(key), completedAt: now,
+        elapsedMillis: Date.parse(now) - Date.parse(started.get(key) ?? now) } })
+    })
+  }
   await page.route('**/api/auth/me', route => route.fulfill({ json: {
     id: '00000000-0000-0000-0000-000000000100',
     email: 'learner@example.com', displayName: '학습자', avatarUrl: '/google-avatar.svg', admin: false,
@@ -90,6 +104,83 @@ test('시험 목록은 작은 화면에서도 넘치지 않고 검색과 시작 
   await expect(page.getByRole('dialog')).not.toBeVisible()
 })
 
+test('회차 연습은 모드 설명을 보여주고 과목별 시작 전까지 시간을 멈춘다', async ({ page }) => {
+  const id = '00000000-0000-0000-0000-000000000030'
+  let currentSection = 1
+  let sectionStartedAt: string | null = null
+  let sectionDeadlineAt: string | null = null
+  const names = ['언어이해', '자료해석']
+  const block = (html: string) => ({ html, text: '', formulas: [] })
+  await page.route('**/api/exams', route => route.fulfill({ json: [exam] }))
+  await page.route(`**/api/exams/${exam.id}/attempts`, route => {
+    expect(route.request().postDataJSON()).toEqual({ mode: 'EXAM_PRACTICE' })
+    return route.fulfill({ status: 201, json: { id, token: 'e'.repeat(64) } })
+  })
+  await page.route(`**/api/attempts/${id}`, route => route.fulfill({ json: {
+    id, examId: exam.id, mode: 'EXAM_PRACTICE', title: exam.title,
+    serverTime: new Date().toISOString(), startedAt: new Date().toISOString(),
+    deadlineAt: new Date(Date.now() + 4_500_000).toISOString(), sectionStartedAt, sectionDeadlineAt,
+    sectionDurationMinutes: 15, currentSection, currentSectionName: names[currentSection - 1],
+    totalQuestions: 2, answeredCount: 0, submittedAt: null, score: null,
+    sections: names.map((name, index) => ({ number: index + 1, key: `section-${index + 1}`, name,
+      firstQuestion: index * 20 + 1, lastQuestion: index * 20 + 20, questionCount: 1, answeredCount: 0,
+      status: index + 1 === currentSection ? 'current' : index + 1 < currentSection ? 'completed' : 'locked',
+    })),
+    questions: sectionStartedAt ? [{ id: `q-${currentSection}`, number: (currentSection - 1) * 20 + 1,
+      selected: [], flagged: false, multiple: false,
+      content: { question: block('<p>시작 후에만 보이는 문제입니다.</p>'), passage: block(''),
+        choices: [{ number: 1, content: block('첫 번째 보기') }] },
+    }] : [],
+  } }))
+  await page.route(`**/api/attempts/${id}/sections/*/start`, route => {
+    expect(route.request().headers()['x-attempt-token']).toBe('e'.repeat(64))
+    expect(route.request().url()).toContain(`/sections/${currentSection}/start`)
+    sectionStartedAt = new Date().toISOString()
+    sectionDeadlineAt = new Date(Date.now() + 900_000).toISOString()
+    return route.fulfill({ status: 204 })
+  })
+  await page.route(`**/api/attempts/${id}/sections/1/complete`, route => {
+    currentSection = 2
+    sectionStartedAt = null
+    sectionDeadlineAt = null
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: '시험 시작' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: '모의', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await dialog.getByRole('button', { name: '모의', exact: true }).hover()
+  await expect(page.getByRole('tooltip')).toContainText('다음 과목도 자동으로 시작됩니다.')
+  await dialog.getByRole('button', { name: '연습', exact: true }).hover()
+  await expect(page.getByRole('tooltip')).toContainText('시작 전까지 시간이 흐르지 않습니다.')
+  await dialog.getByRole('button', { name: '연습', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: '연습', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await dialog.getByRole('button', { name: '응시 시작' }).click()
+  await expect(page).toHaveURL(`/attempts/${id}`)
+  await expect(page.getByRole('button', { name: '언어이해 시작', exact: true })).toBeVisible()
+  await expect(page.getByRole('timer', { name: '현재 영역 남은 시간' })).toContainText('15:00')
+  await expect(page.getByRole('button', { name: '언어이해 영역 제출', exact: true })).toBeDisabled()
+  await expect(page.locator('.exam-choices')).toHaveCount(0)
+  await page.clock.install()
+  await page.clock.fastForward(120_000)
+  await expect(page.getByRole('timer', { name: '현재 영역 남은 시간' })).toContainText('15:00')
+  await page.reload()
+  await expect(page.getByRole('timer', { name: '현재 영역 남은 시간' })).toContainText('15:00')
+  await page.getByRole('button', { name: '언어이해 시작', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '문제 1번', exact: true })).toBeVisible()
+  await expect(page.getByRole('radio')).toBeEnabled()
+  await page.clock.fastForward(5_000)
+  await expect(page.getByRole('timer', { name: '현재 영역 남은 시간' })).toContainText('14:55')
+  await page.getByRole('button', { name: '언어이해 영역 제출', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '영역 제출', exact: true }).click()
+  await expect(page.getByRole('button', { name: '자료해석 시작', exact: true })).toBeVisible()
+  await expect(page.getByRole('timer', { name: '현재 영역 남은 시간' })).toContainText('15:00')
+  await page.clock.fastForward(120_000)
+  await expect(page.getByRole('timer', { name: '현재 영역 남은 시간' })).toContainText('15:00')
+  await page.getByRole('button', { name: '자료해석 시작', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '문제 21번', exact: true })).toBeVisible()
+})
+
 test('과목과 세부 유형을 골라 20문항 연습을 시작한다', async ({ page }) => {
   const startedId = '00000000-0000-0000-0000-000000000020'
   const mediaId = '00000000-0000-0000-0000-000000000041'
@@ -153,12 +244,20 @@ test('과목과 세부 유형을 골라 20문항 연습을 시작한다', async 
   await expect(page.locator('.exam-question-panel')).toContainText('전체의')
   const conditionImage = page.getByRole('button', { name: '조건 이미지 원본 크기로 확대' })
   await expect.poll(() => conditionImage.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1704)
-  await expect.poll(() => conditionImage.evaluate((image: HTMLImageElement) => {
-    const block = image.closest('.content-block') as HTMLElement
-    return image.clientWidth / block.clientWidth
-  })).toBeGreaterThan(0.9)
+  for (const height of [720, 1000]) {
+    await page.setViewportSize({ width: 1440, height })
+    await expect.poll(() => conditionImage.evaluate((image: HTMLImageElement) => {
+      const block = image.closest('.content-block') as HTMLElement
+      const maxHeight = Math.min(innerHeight * 0.38, 360)
+      const expectedWidth = Math.min(image.naturalWidth, block.clientWidth, maxHeight * image.naturalWidth / image.naturalHeight)
+      return Math.abs(image.clientWidth - expectedWidth) <= 1
+        && image.clientHeight <= maxHeight + 1
+        && Math.abs(image.clientHeight - image.clientWidth * image.naturalHeight / image.naturalWidth) <= 1
+    })).toBe(true)
+  }
   await conditionImage.click()
   await expect(page.getByRole('dialog', { name: '문제 이미지 확대' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: '문제 이미지 확대' }).getByRole('img')).toHaveJSProperty('clientWidth', 1704)
   await page.getByRole('button', { name: '확대 이미지 닫기' }).click()
   await expect.poll(() => page.locator('.exam-question-panel').evaluate(element => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
@@ -171,6 +270,104 @@ test('과목과 세부 유형을 골라 20문항 연습을 시작한다', async 
     const records = JSON.parse(localStorage.getItem('skct.attempts.v1') ?? '[]') as Array<{ id: string }>
     return records.some(record => record.id === id)
   }, startedId)).toBe(true)
+})
+
+test('문제별 최단 기록과 누적 시간을 표시하고 이동·제출 시 시간을 확정한다', async ({ page }) => {
+  const id = '00000000-0000-0000-0000-000000000060'
+  const base = Date.now()
+  let elapsed = 0
+  const now = () => new Date(base + elapsed).toISOString()
+  const block = (html: string) => ({ html, text: '', formulas: [] })
+  const questions = [1, 2].map(number => ({
+    id: `timed-${number}`, number, sourceNumber: number, sourceTitle: '시간 기록 원문',
+    selected: [] as number[], flagged: false, multiple: number === 2,
+    openedAt: null as string | null, completedAt: null as string | null, elapsedMillis: null as number | null,
+    fastestElapsedMillis: number === 1 ? 40_000 : null,
+    content: { question: block(`<p>${number}번 시간 기록 문제입니다.</p>`), passage: block(''),
+      choices: [1, 2].map(number => ({ number, content: block(`${number}번 보기`) })) },
+  }))
+  let completionFails = true
+  await page.clock.install({ time: new Date(base) })
+  await page.addInitScript(({ id }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
+    { id, token: 't'.repeat(64), title: '문제별 시간 연습', createdAt: new Date().toISOString(), submitted: false,
+      ownerId: '00000000-0000-0000-0000-000000000100' },
+  ])), { id })
+  await page.route(`**/api/attempts/${id}`, route => route.fulfill({ json: {
+    id, mode: 'PRACTICE', examId: null, title: '문제별 시간 연습', serverTime: now(), startedAt: new Date(base).toISOString(),
+    deadlineAt: now(), sectionStartedAt: new Date(base).toISOString(), sectionDeadlineAt: now(), sectionDurationMinutes: 0,
+    currentSection: 1, currentSectionName: '언어이해', totalQuestions: 2,
+    answeredCount: questions.filter(question => question.selected.length).length, submittedAt: null, score: null,
+    sections: [{ number: 1, key: 'practice', name: '언어이해', firstQuestion: 1, lastQuestion: 2, questionCount: 2,
+      answeredCount: questions.filter(question => question.selected.length).length, status: 'current' }], questions,
+  } }))
+  for (const question of questions) {
+    await page.route(`**/api/attempts/${id}/questions/${question.id}/start`, route => {
+      question.openedAt ??= now()
+      return route.fulfill({ json: { serverTime: now(), openedAt: question.openedAt, completedAt: question.completedAt, elapsedMillis: question.elapsedMillis } })
+    })
+    await page.route(`**/api/attempts/${id}/answers/${question.id}`, route => {
+      question.selected = route.request().postDataJSON().selected
+      return route.fulfill({ status: 204 })
+    })
+    await page.route(`**/api/attempts/${id}/questions/${question.id}/complete`, route => {
+      if (completionFails) return route.fulfill({ status: 503, json: { message: '풀이 시간 저장에 실패했습니다.' } })
+      question.completedAt = now()
+      question.elapsedMillis = base + elapsed - Date.parse(question.openedAt!)
+      return route.fulfill({ json: { serverTime: now(), openedAt: question.openedAt, completedAt: question.completedAt, elapsedMillis: question.elapsedMillis } })
+    })
+  }
+  const result = () => ({ id, mode: 'PRACTICE', title: '문제별 시간 연습', score: 1, total: 2, submittedAt: now(),
+    questions: questions.map(question => ({ ...question, answers: [1], correct: question.number === 1,
+      explanation: block('풀이 시간 해설'), tips: block('') })),
+  })
+  await page.route(`**/api/attempts/${id}/submit`, route => {
+    const question = questions[1]!
+    question.completedAt = now()
+    question.elapsedMillis = base + elapsed - Date.parse(question.openedAt!)
+    return route.fulfill({ json: result() })
+  })
+  await page.route(`**/api/attempts/${id}/result`, route => route.fulfill({ json: result() }))
+
+  await page.goto(`/attempts/${id}`)
+  await expect(page.locator('.question-panel-head')).toContainText('최단 풀이 시간: 00:40')
+  await expect(page.getByRole('radio').first()).toBeEnabled()
+  elapsed += 25_000
+  await page.clock.fastForward(25_000)
+  await expect(page.getByRole('timer', { name: '이번 문제 풀이 시간' })).toHaveText('이번 풀이 시간: 00:25')
+  await page.reload()
+  await expect(page.getByRole('timer', { name: '이번 문제 풀이 시간' })).toHaveText('이번 풀이 시간: 00:25')
+  elapsed += 20_000
+  await page.clock.fastForward(20_000)
+  await page.locator('.exam-choice').first().click()
+  await expect(page.getByRole('radio').first()).toBeChecked()
+  await page.getByRole('button', { name: /다음 문제/ }).click()
+  await expect(page.getByRole('alert')).toContainText('풀이 시간 저장에 실패했습니다.')
+  await expect(page.getByRole('heading', { name: '문제 1번' })).toBeVisible()
+  completionFails = false
+  await page.getByRole('button', { name: /다음 문제/ }).click()
+  await expect(page.getByRole('heading', { name: '문제 2번' })).toBeVisible()
+  expect(questions[0]!.elapsedMillis).toBe(45_000)
+  await expect(page.locator('.question-panel-head')).toContainText('최단 풀이 시간: 없음')
+  await expect(page.getByRole('checkbox').first()).toBeEnabled()
+  await expect(page.getByRole('timer', { name: '이번 문제 풀이 시간' })).toHaveText('이번 풀이 시간: 00:00')
+  elapsed += 10_000
+  await page.clock.fastForward(10_000)
+  await page.locator('.exam-choice').first().click()
+  elapsed += 20_000
+  await page.clock.fastForward(20_000)
+  await page.locator('.exam-choice').nth(1).click()
+  await expect(page.getByRole('checkbox').nth(1)).toBeChecked()
+  await expect(page.getByRole('timer', { name: '이번 문제 풀이 시간' })).toHaveText('이번 풀이 시간: 00:30')
+  await page.getByRole('button', { name: /연습 마치기/ }).click()
+  await page.getByRole('button', { name: '연습 제출 확인', exact: true }).click()
+  elapsed += 20_000
+  await page.clock.fastForward(20_000)
+  await page.getByRole('button', { name: '최종 제출', exact: true }).click()
+  await expect(page).toHaveURL(`/results/${id}`)
+  await expect(page.getByLabel('1번 풀이 시간: 00:45')).toHaveText('00:45')
+  await expect(page.getByLabel('2번 풀이 시간: 00:50')).toHaveText('00:50')
+  await page.getByRole('button', { name: '2번 오답', exact: true }).click()
+  await expect(page.locator('.review-detail-card header')).toContainText('풀이 시간: 00:50')
 })
 
 test('모바일에서는 응시기록만 접근할 수 있다', async ({ page }) => {
@@ -316,7 +513,7 @@ test('최종 제출은 남은 시간과 관계없이 서버에서 시험을 종�
   await page.route(`**/api/attempts/${id}/result`, route => route.fulfill({ json: result }))
 
   await page.goto(`/attempts/${id}`)
-  await expect(page.getByRole('timer')).not.toContainText('00:00')
+  await expect(page.getByRole('timer', { name: '현재 영역 남은 시간' })).not.toContainText('00:00')
   await page.getByRole('button', { name: '수열추리 시험 제출', exact: true }).click()
   await page.getByRole('button', { name: '시험 제출 확인', exact: true }).click()
   await page.getByRole('button', { name: '최종 제출', exact: true }).click()

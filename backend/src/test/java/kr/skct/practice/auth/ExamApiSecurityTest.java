@@ -61,6 +61,12 @@ class ExamApiSecurityTest {
         mvc.perform(get("/api/attempts/{id}/status", id)).andExpect(status().isUnauthorized());
         mvc.perform(put("/api/attempts/{id}/answers/{questionId}", id, UUID.randomUUID()).with(csrf()))
                 .andExpect(status().isUnauthorized());
+        for (String action : List.of("start", "complete")) {
+            mvc.perform(post("/api/attempts/{id}/questions/{question}/" + action, id, UUID.randomUUID()).with(csrf()))
+                    .andExpect(status().isUnauthorized());
+        }
+        mvc.perform(post("/api/attempts/{id}/sections/1/start", id).with(csrf()))
+                .andExpect(status().isUnauthorized());
         mvc.perform(post("/api/attempts/{id}/sections/1/complete", id).with(csrf()))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post("/api/attempts/{id}/submit", id).with(csrf())).andExpect(status().isUnauthorized());
@@ -91,7 +97,26 @@ class ExamApiSecurityTest {
         mvc.perform(post("/api/exams/{id}/attempts", examId).session(session).with(oidcLogin())
                         .header("X-CSRF-TOKEN", token))
                 .andExpect(status().isCreated());
-        verify(attempts).start(examId, USER_ID);
+        verify(attempts).start(examId, USER_ID, "EXAM");
+        UUID attemptId = UUID.randomUUID();
+        mvc.perform(post("/api/attempts/{id}/sections/1/start", attemptId).with(oidcLogin())
+                        .header("X-Attempt-Token", "test-token"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/attempts/{id}/sections/1/start", attemptId).session(session).with(oidcLogin())
+                        .header("X-CSRF-TOKEN", token).header("X-Attempt-Token", "test-token"))
+                .andExpect(status().isNoContent());
+        verify(attempts).startSection(attemptId, "test-token", 1, USER_ID);
+        UUID questionId = UUID.randomUUID();
+        for (String action : List.of("start", "complete")) {
+            mvc.perform(post("/api/attempts/{id}/questions/{question}/" + action, attemptId, questionId).with(oidcLogin())
+                            .header("X-Attempt-Token", "test-token"))
+                    .andExpect(status().isForbidden());
+            mvc.perform(post("/api/attempts/{id}/questions/{question}/" + action, attemptId, questionId).session(session).with(oidcLogin())
+                            .header("X-CSRF-TOKEN", token).header("X-Attempt-Token", "test-token"))
+                    .andExpect(status().isOk());
+        }
+        verify(attempts).startQuestion(attemptId, "test-token", questionId, USER_ID);
+        verify(attempts).completeQuestion(attemptId, "test-token", questionId, USER_ID);
         mvc.perform(post("/api/auth/logout").session(session).with(oidcLogin())
                         .header("X-CSRF-TOKEN", token))
                 .andExpect(status().isNoContent());

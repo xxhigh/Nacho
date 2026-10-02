@@ -22,6 +22,7 @@ public class ExamController {
     private final AuthUserRepository users;
     private final boolean googleEnabled;
 
+    public record ExamRequest(@NotNull String mode) {}
     public record Answer(@NotNull @Size(max = 20) List<@NotNull Integer> selected, boolean flagged) {}
     public record PracticeRequest(@NotNull String subjectKey, String typeKey,
                                   @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(100) int count) {}
@@ -59,8 +60,9 @@ public class ExamController {
 
     @PostMapping("/exams/{id}/attempts")
     @ResponseStatus(HttpStatus.CREATED)
-    public AttemptService.Started start(@PathVariable UUID id, Authentication authentication) {
-        return attempts.start(id, owner(authentication));
+    public AttemptService.Started start(@PathVariable UUID id,
+                                        @Valid @RequestBody(required = false) ExamRequest request, Authentication authentication) {
+        return attempts.start(id, owner(authentication), request == null ? "EXAM" : request.mode());
     }
 
     @GetMapping("/attempts/{id}")
@@ -75,11 +77,30 @@ public class ExamController {
         return attempts.status(id, token, owner(authentication));
     }
 
+    @PostMapping("/attempts/{id}/questions/{questionId}/start")
+    public AttemptService.QuestionTiming startQuestion(@PathVariable UUID id, @PathVariable UUID questionId,
+            @RequestHeader("X-Attempt-Token") String token, Authentication authentication) {
+        return attempts.startQuestion(id, token, questionId, owner(authentication));
+    }
+
+    @PostMapping("/attempts/{id}/questions/{questionId}/complete")
+    public AttemptService.QuestionTiming completeQuestion(@PathVariable UUID id, @PathVariable UUID questionId,
+            @RequestHeader("X-Attempt-Token") String token, Authentication authentication) {
+        return attempts.completeQuestion(id, token, questionId, owner(authentication));
+    }
+
     @PutMapping("/attempts/{id}/answers/{questionId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void save(@PathVariable UUID id, @PathVariable UUID questionId, @RequestHeader("X-Attempt-Token") String token,
                      @Valid @RequestBody Answer answer, Authentication authentication) {
         attempts.save(id, token, questionId, answer.selected(), answer.flagged(), owner(authentication));
+    }
+
+    @PostMapping("/attempts/{id}/sections/{section}/start")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void startSection(@PathVariable UUID id, @PathVariable int section,
+                             @RequestHeader("X-Attempt-Token") String token, Authentication authentication) {
+        attempts.startSection(id, token, section, owner(authentication));
     }
 
     @PostMapping("/attempts/{id}/sections/{section}/complete")

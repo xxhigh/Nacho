@@ -99,10 +99,8 @@ public class QuestionImporter implements ApplicationRunner {
                 var raw = Json.read(Files.readString(file));
                 var normalized = normalizer.normalize(raw, file.getParent(), number);
                 boolean ready = normalized.issues().isEmpty();
-                String classificationText = normalized.content().question().text() + " "
-                        + normalized.content().passage().text() + " "
-                        + normalized.review().explanation().text();
-                var classification = QuestionClassifier.classify(number, classificationText);
+                var classification = QuestionClassifier.classify(number, normalized.content().question().text(),
+                        normalized.content().passage().text(), normalized.review().explanation().text());
                 jdbc.sql("""
                         INSERT INTO questions(id, exam_id, question_number, public_content, answers, review_content, source_record,
                                               ready, issues, subject_key, question_type_key)
