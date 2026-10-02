@@ -56,7 +56,14 @@ function applyMobileAccess(event?: MediaQueryListEvent) {
   if (mobileHistoryOnly.value && !isMobileAllowedPath(route.path)) void router.replace('/history')
 }
 
+function blockTabKey(event: KeyboardEvent) {
+  if (event.key !== 'Tab') return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', blockTabKey, true)
   mobileAccessMedia.addEventListener('change', applyMobileAccess)
   applyMobileAccess()
   if (loginMode.value) return
@@ -69,6 +76,7 @@ watchEffect(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', blockTabKey, true)
   mobileAccessMedia.removeEventListener('change', applyMobileAccess)
   document.documentElement.classList.remove('exam-route')
   document.body.classList.remove('exam-route')

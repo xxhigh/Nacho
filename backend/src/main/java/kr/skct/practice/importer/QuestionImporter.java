@@ -9,6 +9,7 @@ import java.util.UUID;
 import kr.skct.practice.common.ApiException;
 import kr.skct.practice.common.Json;
 import kr.skct.practice.exam.QuestionClassifier;
+import kr.skct.practice.exam.ReviewedQuestionClassifications;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -99,23 +100,28 @@ public class QuestionImporter implements ApplicationRunner {
                 var raw = Json.read(Files.readString(file));
                 var normalized = normalizer.normalize(raw, file.getParent(), number);
                 boolean ready = normalized.issues().isEmpty();
-                var classification = QuestionClassifier.classify(number, normalized.content().question().text(),
+                var reviewedClassification = ReviewedQuestionClassifications.find(key, number);
+                var classification = reviewedClassification != null ? reviewedClassification.classification()
+                        : QuestionClassifier.classify(number, normalized.content().question().text(),
                         normalized.content().passage().text(), normalized.review().explanation().text());
                 jdbc.sql("""
                         INSERT INTO questions(id, exam_id, question_number, public_content, answers, review_content, source_record,
-                                              ready, issues, subject_key, question_type_key)
+                                              ready, issues, subject_key, question_type_key, classification_source)
                         VALUES (:id, :exam, :number, CAST(:content AS jsonb), CAST(:answers AS jsonb), CAST(:review AS jsonb),
-                                CAST(:source AS jsonb), :ready, CAST(:issues AS jsonb), :subject, :questionType)
+                                CAST(:source AS jsonb), :ready, CAST(:issues AS jsonb), :subject, :questionType, :classificationSource)
                         ON CONFLICT (exam_id, question_number) DO UPDATE SET public_content = excluded.public_content,
                         answers = excluded.answers, review_content = excluded.review_content, source_record = excluded.source_record,
                         ready = excluded.ready, issues = excluded.issues, subject_key = excluded.subject_key,
                         question_type_key = CASE WHEN questions.classification_source = 'MANUAL'
-                                                 THEN questions.question_type_key ELSE excluded.question_type_key END
+                                                 THEN questions.question_type_key ELSE excluded.question_type_key END,
+                        classification_source = CASE WHEN questions.classification_source = 'MANUAL'
+                                                     THEN 'MANUAL' ELSE excluded.classification_source END
                         """).param("id", UUID.randomUUID()).param("exam", examId).param("number", number)
                         .param("content", Json.write(normalized.content())).param("answers", Json.write(normalized.answers()))
                         .param("review", Json.write(normalized.review())).param("source", raw.toString())
                         .param("ready", ready).param("issues", Json.write(normalized.issues()))
-                        .param("subject", classification.subjectKey()).param("questionType", classification.typeKey()).update();
+                        .param("subject", classification.subjectKey()).param("questionType", classification.typeKey())
+                        .param("classificationSource", reviewedClassification != null ? "MANUAL" : "AUTO").update();
                 imported++;
                 if (!ready) review++;
             } catch (IOException | IllegalArgumentException exception) {

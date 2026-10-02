@@ -29,7 +29,7 @@ public class AdminClassificationService {
         }
         int limit = Math.min(Math.max(requestedLimit, 1), 100);
         String filter = """
-                q.ready AND q.question_type_key IS NULL AND q.subject_key <> 'sequence-reasoning'
+                q.ready AND q.question_type_key IS NULL
                 AND (:subject = '' OR q.subject_key = :subject)
                 """;
         int total = jdbc.sql("SELECT count(*) FROM questions q WHERE " + filter)

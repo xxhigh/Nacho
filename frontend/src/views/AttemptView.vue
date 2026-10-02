@@ -297,7 +297,7 @@ function onCalculatorKeydown(event: KeyboardEvent) {
   const key = (/^Numpad\d$/.test(event.code) ? event.code.at(-1) : undefined)
     ?? numpadKeys[event.code]
     ?? (/^\d$/.test(event.key) ? event.key : undefined)
-    ?? ({ '+': '+', '-': '−', '*': '×', '/': '÷', '.': '.', '=': '=', Enter: '=', Escape: 'Esc' }[event.key])
+    ?? ({ '+': '+', '-': '−', '*': '×', '/': '÷', '.': '.', '=': '=', Enter: '=' }[event.key])
   if (!key) return
   event.preventDefault()
   pressCalculatorKey(key)

@@ -30,6 +30,8 @@ import kr.skct.practice.common.ApiException;
 import kr.skct.practice.exam.AttemptService;
 import kr.skct.practice.exam.PracticeService;
 import kr.skct.practice.exam.QuestionClassifier;
+import kr.skct.practice.exam.QuestionTaxonomy;
+import kr.skct.practice.exam.ReviewedQuestionClassifications;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import javax.sql.DataSource;
@@ -450,6 +452,64 @@ class ExamFlowIntegrationTest {
         assertThat(catalog.types()).extracting(PracticeService.TypeOption::key)
                 .contains("proposition", "ordering", "table", "ox-filling", "seating", "information-organization", "truth-game")
                 .doesNotContain("bundling", "grouping", "connecting", "matching");
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void authoritativeMigrationReviewsAll1100QuestionsAndPreservesHistoricalSnapshots() {
+        List<String> sources = List.of("2024_하_1", "2024_하_2", "2024_하_3", "2025_상_1", "2025_상_2", "2025_상_3",
+                "2025_하_1", "2025_하_2", "2025_하_3", "2026_상_1", "2026_상_2");
+        for (String source : sources) {
+            jdbc.sql("INSERT INTO exams(id, source_key, title, duration_minutes) VALUES (:id, :key, :key, 75) ON CONFLICT (source_key) DO NOTHING")
+                    .param("id", UUID.randomUUID()).param("key", source).update();
+            UUID exam = jdbc.sql("SELECT id FROM exams WHERE source_key = :key").param("key", source).query(UUID.class).single();
+            for (int number = 1; number <= 100; number++) {
+                jdbc.sql("""
+                        INSERT INTO questions(id, exam_id, question_number, public_content, answers, review_content, source_record,
+                                              ready, issues, subject_key, question_type_key, classification_source)
+                        VALUES (:id, :exam, :number, '{}', '[1]', '{}', '{}', true, '[]', :subject, 'obsolete', 'MANUAL')
+                        ON CONFLICT (exam_id, question_number) DO UPDATE SET ready = true,
+                            question_type_key = 'obsolete', classification_source = 'MANUAL'
+                        """).param("id", UUID.randomUUID()).param("exam", exam).param("number", number)
+                        .param("subject", QuestionTaxonomy.subject(number).key()).update();
+            }
+        }
+        String originals = jdbc.sql("SELECT md5(string_agg(public_content::text || answers::text || review_content::text, '' ORDER BY id)) FROM questions")
+                .query(String.class).single();
+        var historical = attemptService.startPractice("verbal-comprehension", null, 1, null);
+        jdbc.sql("UPDATE attempts SET practice_type_key = 'title' WHERE id = :id").param("id", historical.id()).update();
+        String snapshots = jdbc.sql("SELECT row_to_json(q)::text FROM attempt_questions q WHERE attempt_id = :id")
+                .param("id", historical.id()).query(String.class).single();
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V13__authoritative_problem_classification_review.sql"))
+                .execute(dataSource);
+        questionClassifier.run(null);
+        int unknown = 0;
+        for (String source : sources) {
+            var types = jdbc.sql("""
+                    SELECT q.question_type_key, q.classification_source FROM questions q JOIN exams e ON q.exam_id = e.id
+                    WHERE e.source_key = :key ORDER BY question_number
+                    """).param("key", source).query((rs, n) -> new String[]{rs.getString(1), rs.getString(2)}).list();
+            assertThat(types).hasSize(100);
+            for (int number = 1; number <= 100; number++) {
+                var review = ReviewedQuestionClassifications.find(source, number);
+                assertThat(types.get(number - 1)[0]).as(source + "/" + number).isEqualTo(review.typeKey());
+                assertThat(types.get(number - 1)[1]).isEqualTo("MANUAL");
+                if (review.typeKey() == null) unknown++;
+            }
+        }
+        assertThat(unknown).isEqualTo(11);
+        assertThat(jdbc.sql("SELECT md5(string_agg(public_content::text || answers::text || review_content::text, '' ORDER BY id)) FROM questions")
+                .query(String.class).single()).isEqualTo(originals);
+        assertThat(jdbc.sql("SELECT row_to_json(q)::text FROM attempt_questions q WHERE attempt_id = :id")
+                .param("id", historical.id()).query(String.class).single()).isEqualTo(snapshots);
+        assertThat(jdbc.sql("SELECT practice_type_key FROM attempts WHERE id = :id").param("id", historical.id())
+                .query(String.class).single()).isEqualTo("topic");
+        for (String type : List.of("arithmetic-geometric", "various-sequences", "special-sequence", "unclassified")) {
+            assertThat(attemptService.startPractice("sequence-reasoning", type, 20, null).id()).isNotNull();
+        }
+        var sequence = practiceCatalog.catalog().stream().filter(subject -> subject.key().equals("sequence-reasoning")).findFirst().orElseThrow();
+        assertThat(sequence.types()).extracting(PracticeService.TypeOption::key)
+                .containsExactly("arithmetic-geometric", "various-sequences", "special-sequence", "unclassified");
     }
 
     private <S extends Session> void persistAuthentication(SessionRepository<S> repository, String id, Authentication authentication) {

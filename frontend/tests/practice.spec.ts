@@ -48,6 +48,12 @@ test('Google 로그인 후에만 시험 목록에 접근하고 로그아웃하�
   await expect(page.locator('.login-brand > span:last-child')).toHaveCSS('font-family', /Prisma/)
   await expect.poll(() => page.evaluate(() => document.fonts.check('16px Prisma'))).toBe(true)
   await expect(page.getByRole('button', { name: 'Google로 계속하기' })).toBeEnabled()
+  const loginButton = page.getByRole('button', { name: 'Google로 계속하기' })
+  await loginButton.focus()
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key)
+    await expect(loginButton).toBeFocused()
+  }
   await page.screenshot({ path: '/private/tmp/skct-login-desktop.png', fullPage: true })
 
   await page.getByRole('button', { name: 'Google로 계속하기' }).click()
@@ -98,8 +104,19 @@ test('시험 목록은 작은 화면에서도 넘치지 않고 검색과 시작 
   await page.getByRole('searchbox').fill('없는 회차')
   await expect(page.getByText('검색한 회차가 없습니다.', { exact: false })).toBeVisible()
   await page.getByRole('searchbox').fill('2026')
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key)
+    await expect(page.getByRole('searchbox')).toBeFocused()
+  }
   await page.getByRole('button', { name: '시험 시작' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
+  const focusedDialogElement = await page.evaluateHandle(() => document.activeElement)
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key)
+    expect(await page.evaluate(element => document.activeElement === element, focusedDialogElement)).toBe(true)
+    await expect(page.getByRole('dialog')).toBeVisible()
+  }
+  await focusedDialogElement.dispose()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).not.toBeVisible()
 })
@@ -199,8 +216,13 @@ test('과목과 세부 유형을 골라 20문항 연습을 시작한다', async 
       ],
     },
     {
-      key: 'sequence-reasoning', name: '수열추리', count: 220, unclassifiedCount: 220,
-      types: [{ key: 'arithmetic-geometric', name: '등차등비수열', count: 0 }],
+      key: 'sequence-reasoning', name: '수열추리', count: 220, unclassifiedCount: 11,
+      types: [
+        { key: 'arithmetic-geometric', name: '등차‧등비 수열', count: 43 },
+        { key: 'various-sequences', name: '여러 가지 수열', count: 161 },
+        { key: 'special-sequence', name: '특수한 규칙 수열', count: 5 },
+        { key: 'unclassified', name: '미분류', count: 11 },
+      ],
     },
   ] }))
   await page.route('**/api/practice/attempts', async route => {
@@ -230,12 +252,15 @@ test('과목과 세부 유형을 골라 20문항 연습을 시작한다', async 
   await expect(page.getByRole('heading', { name: '과목·유형별 연습' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '언어이해' })).toBeVisible()
   const sequenceCard = page.locator('.practice-subject-card').filter({ hasText: '수열추리' })
-  await expect(sequenceCard.getByText('수열추리는 따로 유형별 연습을 제공하지 않습니다.')).toBeVisible()
-  await expect(sequenceCard.locator('.practice-types')).toHaveCount(0)
+  await expect(sequenceCard.getByRole('button', { name: '등차‧등비 수열 43' })).toBeEnabled()
+  await expect(sequenceCard.getByRole('button', { name: '여러 가지 수열 161' })).toBeEnabled()
+  await expect(sequenceCard.getByRole('button', { name: '특수한 규칙 수열 5' })).toBeEnabled()
+  await expect(sequenceCard.getByRole('button', { name: '미분류 11' })).toBeEnabled()
+  await expect(sequenceCard.locator('.practice-types')).toHaveCount(1)
   await expect(sequenceCard.getByText('등차등비수열')).toHaveCount(0)
   await expect(sequenceCard.getByRole('button', { name: /과목 연습/ })).toBeEnabled()
-  await expect(page.getByRole('button', { name: /미분류/ })).toBeEnabled()
-  await expect(page.getByText('자동 분류되지 않은 8문항은 ‘미분류’ 연습에 포함됩니다.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /미분류 8/ })).toBeEnabled()
+  await expect(page.getByText('유형을 판별할 수 없는 8문항은 ‘미분류’ 연습에 포함됩니다.')).toBeVisible()
   await expect(page.getByRole('button', { name: /제목찾기/ })).toBeDisabled()
   await page.getByRole('button', { name: /주제파악/ }).click()
   await expect(page).toHaveURL(`/attempts/${startedId}`)
@@ -664,6 +689,8 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
   await expect(memo).toHaveValue('abc 1번 문제 풀이 메모')
   await memo.press('Tab')
   await expect(memo).toBeFocused()
+  await memo.press('Shift+Tab')
+  await expect(memo).toBeFocused()
   await expect.poll(() => page.evaluate(key => localStorage.getItem(key), `skct.attempt.${id}.memo`)).toBe('abc 1번 문제 풀이 메모')
   await page.reload()
   await expect(memo).toHaveValue('abc 1번 문제 풀이 메모')
@@ -701,6 +728,16 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
   await page.keyboard.press('Backspace')
   await expect(calculatorOutput).toHaveText('15')
   await page.keyboard.press('Escape')
+  await expect(calculatorOutput).toHaveText('15')
+  const deleteDigitButton = page.getByRole('button', { name: '마지막 숫자 삭제' })
+  await deleteDigitButton.focus()
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key)
+    await expect(deleteDigitButton).toBeFocused()
+  }
+  await page.keyboard.press('Escape')
+  await expect(calculatorOutput).toHaveText('15')
+  await deleteDigitButton.click()
   await expect(calculatorOutput).toHaveText('1')
   await page.getByRole('button', { name: '계산기 전체 삭제' }).click()
   await expect(calculatorOutput).toHaveText('0')

@@ -62,13 +62,12 @@ onMounted(load)
           <div><h2>{{ subject.name }}</h2><p>{{ subject.count.toLocaleString('ko-KR') }}문항</p></div>
           <Button size="sm" :disabled="!subject.count || !!busy" @click="start(subject)">과목 연습 <ChevronRight :size="14" /></Button>
         </header>
-        <div v-if="subject.key !== 'sequence-reasoning'" class="practice-types" :aria-label="`${subject.name} 문제 유형`">
+        <div v-if="subject.types.length" class="practice-types" :aria-label="`${subject.name} 문제 유형`">
           <button v-for="type in subject.types" :key="type.key" type="button" :disabled="!type.count || !!busy" @click="start(subject, type)">
             <span>{{ type.name }}</span><strong>{{ type.count }}</strong>
           </button>
         </div>
-        <p v-else class="classification-note">수열추리는 따로 유형별 연습을 제공하지 않습니다.</p>
-        <p v-if="subject.key !== 'sequence-reasoning' && subject.unclassifiedCount" class="classification-note">자동 분류되지 않은 {{ subject.unclassifiedCount }}문항은 ‘미분류’ 연습에 포함됩니다.</p>
+        <p v-if="subject.unclassifiedCount" class="classification-note">유형을 판별할 수 없는 {{ subject.unclassifiedCount }}문항은 ‘미분류’ 연습에 포함됩니다.</p>
       </article>
     </div>
   </section>

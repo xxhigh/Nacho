@@ -138,13 +138,13 @@ capture_question_images.py 기존 수집 스크립트
 | `GET /api/media/{id}`                                 | 이미지 제공                                         |
 | `POST /api/admin/imports`                             | 서버에 마운트된 원본 재가져오기                     |
 | `GET /api/admin/issues`                               | 검수 목록                                           |
-| `GET /api/admin/classifications/unclassified`         | 수열추리를 제외한 미분류 문항과 유형 선택지 조회    |
+| `GET /api/admin/classifications/unclassified`         | 전체 과목의 미분류 문항과 유형 선택지 조회    |
 | `PUT /api/admin/questions/{id}/classification`        | 문항 유형을 수동 분류로 저장                        |
 | `POST /api/admin/media`                               | `multipart/form-data`의 `file` 이미지 업로드        |
 
 문제 헤더에는 이전 최단 풀이 시간과 이번 풀이 시간(분:초)을 표시합니다. 문제를 표시할 때 서버에서 측정을 시작하고, 답안을 선택한 문제는 다음 문제로 이동하거나 영역·시험을 실제 제출할 때 시간을 확정합니다. 자동 시간 만료는 영역 마감 시각까지만 기록합니다. 새로고침으로 시작 시각이 초기화되지 않으며, 페이지를 닫거나 다른 탭으로 이동한 시간도 경과 시간에 포함됩니다. 정오답과 관계없이 같은 로그인 사용자의 동일한 원본 문항 기록을 모의·회차 연습·유형 연습 사이에서 비교하며, 현재 응시의 기록은 이전 최단 기록에 포함하지 않습니다. 미응답 문제와 기능 추가 전 기록에는 시간이 없어 ‘없음’으로 표시합니다. 결과 화면에도 문항별 풀이 시간을 표시합니다.
 
-과목 분류는 문항 번호(1–20, 21–40, 41–60, 61–80, 81–100)를 기준으로 저장합니다. 세부 유형은 질문·지문·해설 텍스트의 보수적인 규칙으로 자동 분류하며, 확실하지 않은 문항은 `question_type_key`를 비웁니다. 미분류 문항은 별도 연습 묶음으로 풀거나 관리자 화면에서 수동 분류할 수 있습니다. 수열추리의 실제 수열은 현재 원본과 DB에서 이미지로만 제공되므로 유형별·미분류 연습을 제공하지 않고 과목 연습만 제공합니다. 사람이 검수한 유형은 `classification_source = 'MANUAL'`로 저장되어 재가져오기와 자동 분류에서 보존됩니다.
+과목 분류는 문항 번호(1–20, 21–40, 41–60, 61–80, 81–100)를 기준으로 저장합니다. 유형은 [공식 분류표](docs/problems-classification.md)를 기준으로 운영 1,100문항을 전부 검토했으며, 문항별 결과와 사유는 [전체 분류 검토 기록](docs/classification-review.md)과 `classification/reviewed-questions.csv`에 보존합니다. 수열추리도 세 유형과 미분류 연습을 제공합니다. 검토한 유형과 판별할 수 없는 미분류는 `classification_source = 'MANUAL'`로 저장되어 재가져오기와 자동 분류에서 보존됩니다. 목록에 없는 새 문항은 보수적으로 자동 분류하고 확실하지 않으면 미분류로 남깁니다.
 
 Google 로그인이 활성화되면 시험 목록·응시·결과·이미지 API는 로그인 세션을 요구하며, 미인증 조회에는 401을 반환합니다. 브라우저는 `GET /api/auth/csrf`로 세션의 CSRF 토큰을 받은 뒤 변경 요청에 `X-CSRF-TOKEN` 헤더를 붙입니다. 토큰이 없는 변경 요청은 403입니다. 새 응시 기록에는 로그인 사용자 ID를 저장하며, 조회·저장·제출·결과 조회에는 같은 사용자와 `X-Attempt-Token`을 모두 요구합니다. 관리자 API에는 별도로 `X-Admin-Token` 헤더가 필요합니다. 브라우저 응시기록 목록도 현재 계정의 항목만 표시합니다. 여러 기기 간 기록 동기화는 아직 구현되지 않았습니다. Google 로그인을 끈 로컬 개발 모드에서는 기존처럼 시험 API를 인증 없이 사용할 수 있습니다.
 
@@ -315,4 +315,4 @@ Cloud SQL Free Trial은 자동 백업·PITR을 제공하지 않습니다. 2026-0
 
 추가 정책과 운영 전 남은 작업은 [DECISIONS.md](docs/DECISIONS.md), 데이터 흐름은 [ARCHITECTURE.md](docs/ARCHITECTURE.md)를 참고하세요.
 
-창의수리 유형은 경우의 수와 확률을 **경우의 수 + 확률**로 통합하고 **사칙연산**을 제공합니다. 운영 미분류 문항의 검토 기준과 대상은 [창의수리 분류 기록](docs/creative-math-classification.md)을 참고하세요.
+현재 전체 과목의 기준과 분류 결과는 [공식 분류표](docs/problems-classification.md)와 [전체 분류 검토 기록](docs/classification-review.md)을 참고하세요.
