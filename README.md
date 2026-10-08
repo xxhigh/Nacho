@@ -269,7 +269,7 @@ set +a
 
 배포 템플릿은 Cloud Run Invoker IAM 검사를 비활성화해 공개 접근을 유지합니다. 현재 시험 서비스는 `https://nacho-tjyx5wi2nq-du.a.run.app`이며 Google 브라우저 로그인이 정상 동작함을 확인했습니다. 앱의 시험 API는 로그인 세션을 요구하고 관리자 API는 별도의 `nacho-admin-token` Secret을 요구합니다. 공개 접근을 되돌리려면 `gcloud run services update nacho --project nacho-509304 --region asia-northeast3 --invoker-iam-check`를 실행하고 템플릿의 `run.googleapis.com/invoker-iam-disabled` annotation도 제거하세요. 과거 기록의 계정 연결 정책은 아직 미결입니다.
 
-배포 템플릿은 최대 인스턴스 5개와 인스턴스당 DB 연결 5개를 기본으로 하므로 최대 25개 연결을 사용합니다. Cloud SQL 연결 한도에 맞춰 두 값을 함께 조정하세요. 새 Cloud SQL DB에는 Flyway가 스키마를 만들지만 문항 데이터와 기존 이미지 객체는 자동 이전되지 않습니다.
+배포 템플릿은 최소 인스턴스 `CLOUD_RUN_MIN_INSTANCES`(기본 0), 최대 인스턴스 `CLOUD_RUN_MAX_INSTANCES`(기본 5), 인스턴스당 DB 연결 5개를 사용하므로 DB 연결은 최대 인스턴스 × 5개입니다. Cloud SQL 연결 한도에 맞춰 함께 조정하세요. 기동 CPU 부스트를 켜 두어 JVM 기동 시간을 줄입니다. 최소 인스턴스는 유휴 상태에서도 인스턴스당 하루 약 $1가 과금되지만 첫 접속의 약 20초 콜드 스타트를 없앱니다. 운영 환경은 2026-10-08부터 최소 2개·최대 10개로 운영합니다. 새 Cloud SQL DB에는 Flyway가 스키마를 만들지만 문항 데이터와 기존 이미지 객체는 자동 이전되지 않습니다.
 
 현재 미결 항목은 콘텐츠 사용 범위와 운영 모니터링입니다. Cloud SQL은 Free Trial로 유지하며 유료 전환하지 않습니다. Free Trial은 자동 백업과 PITR을 지원하지 않으므로, 승인된 백업 7회·PITR 로그 7일 정책은 현재 적용할 수 없습니다. 런타임 계정의 Storage Object User 권한은 이미지 버킷에만 부여합니다.
 
