@@ -85,6 +85,6 @@
 - `ContentNormalizerTest`: 스크립트 제거, 필수 이미지 누락 검수, 해설 임시 GIF 무시, 잘못된 정답 검수, MathML 보존.
 - `ExamFlowIntegrationTest`: 재가져오기 중복 방지, 토큰 검사, 정답 비공개, 자동 저장/재조회, 응시 스냅샷, 중복 제출, 제출 후 수정 거부, 시간 종료.
 - `frontend/tests/practice.spec.ts`: 목록/검색/빈 상태/실패 상태, 모바일 넘침, 저장 실패 복구, 실제 응시 흐름, 이미지 업로드·조회·중복 제거.
-- `frontend/tests/tips.spec.ts`: 사이드바 풀이 Tip 그룹의 과목 링크 순서, 과목별 페이지 전환, 과목당 문서 하나 표시, 잘못된 주소의 첫 과목 이동, 모바일 접근·넘침.
+- `frontend/tests/tips.spec.ts`: 사이드바 풀이 Tip 그룹의 과목 링크 순서, 과목별 페이지 전환, 과목당 문서 하나 표시, 잘못된 주소의 첫 과목 이동, 작은 화면 햄버거 메뉴 열기·선택 후 닫힘·Escape·바깥 클릭.
 
 실행 명령과 필요한 환경변수는 [README](../README.md)의 검증 절을 참고하세요.

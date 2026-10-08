@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BookOpen, Calculator, ChartColumn, ChevronsUpDown, GitBranch, ListOrdered, LogOut, Settings } from '@lucide/vue'
+import { BookOpen, Calculator, ChartColumn, ChevronsUpDown, GitBranch, ListOrdered, LogOut, Menu, Settings, X } from '@lucide/vue'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -25,6 +25,8 @@ const user = ref<AuthUser>()
 const avatarFailed = ref(false)
 const signingOut = ref(false)
 const mobileHistoryOnly = ref(window.matchMedia(MOBILE_ACCESS_QUERY).matches)
+// 사이드바가 없는 좁은 화면(1024px 미만)에서 햄버거 버튼으로 여닫는 메뉴 상태입니다.
+const menuOpen = ref(false)
 const mobileAccessMedia = window.matchMedia(MOBILE_ACCESS_QUERY)
 const currentPage = computed(() => {
   if (route.path === '/admin') return '문항 관리'
@@ -45,6 +47,10 @@ const userName = computed(() => user.value?.displayName?.trim() || 'Google 사�
 const userInitial = computed(() => userName.value.slice(0, 1).toUpperCase())
 const showAvatar = computed(() => Boolean(user.value?.avatarUrl) && !avatarFailed.value)
 const showAdminNavigation = computed(() => isAdministrator(user.value))
+
+function closeMenu() {
+  menuOpen.value = false
+}
 
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
@@ -68,10 +74,17 @@ async function applyMobileAccess(event?: MediaQueryListEvent) {
 }
 
 function blockTabKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && menuOpen.value) {
+    closeMenu()
+    return
+  }
   if (event.key !== 'Tab') return
   event.preventDefault()
   event.stopImmediatePropagation()
 }
+
+// 메뉴에서 고른 링크로 이동하면 메뉴를 닫습니다.
+watch(() => route.fullPath, closeMenu)
 
 onMounted(async () => {
   window.addEventListener('keydown', blockTabKey, true)
@@ -112,8 +125,13 @@ onBeforeUnmount(() => {
         <Button class="sidebar-toggle" variant="ghost" size="icon" type="button" :aria-label="sidebarCollapsed ? '사이드바 펼치기' : '사이드바 접기'" :aria-expanded="!sidebarCollapsed" @click="toggleSidebar">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M14 9l-3 3 3 3" /></svg>
         </Button>
+        <Button class="menu-toggle" variant="ghost" size="icon" type="button" :aria-label="menuOpen ? '메뉴 닫기' : '메뉴 열기'" :aria-expanded="menuOpen" aria-controls="primary-navigation" @click="menuOpen = !menuOpen">
+          <X v-if="menuOpen" :size="20" aria-hidden="true" />
+          <Menu v-else :size="20" aria-hidden="true" />
+        </Button>
       </div>
-      <nav aria-label="주 메뉴">
+      <div v-if="menuOpen" class="menu-backdrop" aria-hidden="true" @click="closeMenu"></div>
+      <nav id="primary-navigation" aria-label="주 메뉴" :class="{ open: menuOpen }">
         <div class="nav-group">
           <p class="nav-label">학습</p>
           <RouterLink v-if="!mobileHistoryOnly" to="/" :class="{ active: route.path === '/' }" aria-label="시험 연습">
