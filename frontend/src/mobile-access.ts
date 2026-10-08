@@ -5,5 +5,5 @@ export function isMobileViewport(): boolean {
 }
 
 export function isMobileAllowedPath(path: string): boolean {
-  return path === '/login' || path === '/history' || path.startsWith('/results/')
+  return path === '/login' || path === '/history' || path === '/tips' || path.startsWith('/tips/') || path.startsWith('/results/')
 }

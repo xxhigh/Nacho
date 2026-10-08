@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronsUpDown, LogOut, Settings } from '@lucide/vue'
+import { BookOpen, Calculator, ChartColumn, ChevronsUpDown, GitBranch, ListOrdered, LogOut, Settings } from '@lucide/vue'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { api, clearCsrfToken } from '@/api'
 import { clearAuthenticationCache, currentUser, isAdministrator, type AuthUser } from '@/auth'
 import { isMobileAllowedPath, MOBILE_ACCESS_QUERY } from '@/mobile-access'
+import { TIP_SUBJECTS, tipPath, tipSubject } from '@/tip-subjects'
 const route = useRoute()
 const router = useRouter()
 const examMode = computed(() => route.path.startsWith('/attempts/'))
@@ -29,9 +30,17 @@ const currentPage = computed(() => {
   if (route.path === '/admin') return '문항 관리'
   if (route.path === '/history') return '응시기록'
   if (route.path === '/practice') return '과목·유형별 연습'
+  if (route.path.startsWith('/tips/')) return `풀이 Tip · ${tipSubject(route.params.subject)?.name ?? ''}`
   if (route.path.startsWith('/results/')) return '응시 결과'
   return '시험 연습'
 })
+const tipIcons: Record<string, unknown> = {
+  'verbal-comprehension': BookOpen,
+  'data-interpretation': ChartColumn,
+  'creative-math': Calculator,
+  'verbal-reasoning': GitBranch,
+  'sequence-reasoning': ListOrdered,
+}
 const userName = computed(() => user.value?.displayName?.trim() || 'Google 사용자')
 const userInitial = computed(() => userName.value.slice(0, 1).toUpperCase())
 const showAvatar = computed(() => Boolean(user.value?.avatarUrl) && !avatarFailed.value)
@@ -51,8 +60,10 @@ async function signOut() {
   await router.replace('/login')
 }
 
-function applyMobileAccess(event?: MediaQueryListEvent) {
+async function applyMobileAccess(event?: MediaQueryListEvent) {
   mobileHistoryOnly.value = event?.matches ?? mobileAccessMedia.matches
+  // 첫 진입 시 라우터의 초기 이동이 끝나기 전에는 route.path가 '/'라서 허용 경로도 응시기록으로 튕깁니다.
+  await router.isReady()
   if (mobileHistoryOnly.value && !isMobileAllowedPath(route.path)) void router.replace('/history')
 }
 
@@ -65,7 +76,7 @@ function blockTabKey(event: KeyboardEvent) {
 onMounted(async () => {
   window.addEventListener('keydown', blockTabKey, true)
   mobileAccessMedia.addEventListener('change', applyMobileAccess)
-  applyMobileAccess()
+  void applyMobileAccess()
   if (loginMode.value) return
   user.value = await currentUser()
 })
@@ -116,6 +127,13 @@ onBeforeUnmount(() => {
           <RouterLink to="/history" :class="{ active: route.path === '/history' || route.path.startsWith('/results/') }" aria-label="응시기록">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></svg>
             <span class="nav-text">응시기록</span>
+          </RouterLink>
+        </div>
+        <div class="nav-group">
+          <p class="nav-label">풀이 Tip</p>
+          <RouterLink v-for="subject in TIP_SUBJECTS" :key="subject.key" :to="tipPath(subject.key)" :class="{ active: route.path === tipPath(subject.key) }" :aria-label="`${subject.name} 풀이 Tip`">
+            <component :is="tipIcons[subject.key]" :size="16" aria-hidden="true" />
+            <span class="nav-text">{{ subject.name }}</span>
           </RouterLink>
         </div>
         <div v-if="showAdminNavigation && !mobileHistoryOnly" class="nav-group">

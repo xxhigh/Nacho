@@ -8,6 +8,7 @@ import './style.css'
 import App from './App.vue'
 import { currentUser } from './auth'
 import { isMobileAllowedPath, isMobileViewport } from './mobile-access'
+import { tipPath, tipSubject } from './tip-subjects'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -15,6 +16,12 @@ const router = createRouter({
     { path: '/login', component: () => import('./views/LoginView.vue') },
     { path: '/', component: () => import('./views/ExamsView.vue') },
     { path: '/practice', component: () => import('./views/PracticeView.vue') },
+    { path: '/tips', redirect: () => ({ path: tipPath() }) },
+    {
+      path: '/tips/:subject',
+      component: () => import('./views/TipsView.vue'),
+      beforeEnter: to => (tipSubject(to.params.subject) ? true : { path: tipPath(), replace: true }),
+    },
     { path: '/history', component: () => import('./views/HistoryView.vue') },
     { path: '/attempts/:id', component: () => import('./views/AttemptView.vue') },
     { path: '/results/:id', component: () => import('./views/ResultView.vue') },
