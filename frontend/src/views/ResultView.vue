@@ -13,7 +13,7 @@ const id = String(useRoute().params.id)
 const result = ref<Result>()
 const loading = ref(true)
 const error = ref('')
-const selectedWrongNumber = ref<number>()
+const selectedNumber = ref<number>()
 const reviewDetail = ref<HTMLElement>()
 const sectionDefinitions = [
   { number: 1, name: '언어이해', first: 1, last: 20 },
@@ -38,7 +38,7 @@ const sections = computed(() => result.value?.mode === 'PRACTICE' ? [{
   correct: result.value.questions.filter(question => question.correct).length,
   incorrect: result.value.questions.filter(question => !question.correct).length,
 }] : examSections.value)
-const selectedWrong = computed(() => selectedWrongNumber.value === undefined ? undefined : questionsByNumber.value.get(selectedWrongNumber.value))
+const selectedQuestion = computed(() => selectedNumber.value === undefined ? undefined : questionsByNumber.value.get(selectedNumber.value))
 
 async function load() {
   loading.value = true
@@ -53,9 +53,8 @@ async function load() {
   }
 }
 
-async function selectWrong(question: Review) {
-  if (question.correct) return
-  selectedWrongNumber.value = question.number
+async function selectQuestion(question: Review) {
+  selectedNumber.value = question.number
   await nextTick()
   reviewDetail.value?.scrollIntoView({ block: 'start' })
   reviewDetail.value?.focus({ preventScroll: true })
@@ -86,8 +85,8 @@ onMounted(load)
               <th scope="row" class="result-area-cell">{{ group.name }}</th>
               <td><div class="result-question-grid">
                 <div v-for="(question, offset) in group.questions" :key="group.first + offset" class="result-question-entry">
-                  <button v-if="question && !question.correct" type="button" class="result-question-number incorrect" :class="{ selected: selectedWrongNumber === question.number }" :aria-label="`${question.number}번 오답${question.selected.length ? '' : ', 미응답'}`" :aria-pressed="selectedWrongNumber === question.number" @click="selectWrong(question)">{{ question.number }}</button>
-                  <span v-else-if="question" class="result-question-number correct" :aria-label="`${question.number}번 정답`">{{ question.number }}</span>
+                  <button v-if="question && !question.correct" type="button" class="result-question-number incorrect" :class="{ selected: selectedNumber === question.number }" :aria-label="`${question.number}번 오답${question.selected.length ? '' : ', 미응답'}`" :aria-pressed="selectedNumber === question.number" @click="selectQuestion(question)">{{ question.number }}</button>
+                  <button v-else-if="question" type="button" class="result-question-number correct" :class="{ selected: selectedNumber === question.number }" :aria-label="`${question.number}번 정답`" :aria-pressed="selectedNumber === question.number" @click="selectQuestion(question)">{{ question.number }}</button>
                   <span v-else class="result-question-number unavailable" :aria-label="`${group.first + offset}번 정보 없음`">{{ group.first + offset }}</span>
                   <small v-if="question" class="result-question-time" :aria-label="`${question.number}번 풀이 시간: ${formatSolvingTime(question.elapsedMillis)}`">{{ formatSolvingTime(question.elapsedMillis) }}</small>
                 </div>
@@ -100,13 +99,13 @@ onMounted(load)
     </section>
 
     <section ref="reviewDetail" class="selected-review" tabindex="-1" aria-labelledby="review-heading">
-      <div class="selected-review-head"><div><h2 id="review-heading">풀이 돌아보기</h2><p>위의 오답 번호를 선택하면 해당 문항의 문제와 해설이 표시됩니다.</p></div></div>
-      <Card v-if="selectedWrong" as="article" class="review-detail-card gap-0 py-0 shadow-none">
-        <header><div><span class="incorrect-text">오답</span><h3>{{ selectedWrong.number }}번 문제</h3></div><p>내 답 {{ selectedWrong.selected.join(', ') || '미응답' }} · 정답 {{ selectedWrong.answers.join(', ') }}<br />풀이 시간: {{ formatSolvingTime(selectedWrong.elapsedMillis) }}</p></header>
-        <div class="review-body"><ContentBlock :block="selectedWrong.content.passage" /><ContentBlock :block="selectedWrong.content.question" /><ol class="review-choices"><li v-for="choice in selectedWrong.content.choices" :key="choice.number" :value="choice.number" :class="{ 'correct-answer': selectedWrong.answers.includes(choice.number), 'selected-answer': selectedWrong.selected.includes(choice.number) }"><ContentBlock :block="choice.content" /></li></ol>
-          <div class="explanation"><h3>해설</h3><ContentBlock v-if="selectedWrong.explanation?.html" :block="selectedWrong.explanation" /><p v-else>등록된 해설이 없습니다. 정답을 참고해 풀이를 복습해주세요.</p><template v-if="selectedWrong.tips?.html"><h3>풀이 팁</h3><ContentBlock :block="selectedWrong.tips" /></template></div></div>
+      <div class="selected-review-head"><div><h2 id="review-heading">풀이 돌아보기</h2><p>위의 문항 번호를 선택하면 해당 문항의 문제와 해설이 표시됩니다.</p></div></div>
+      <Card v-if="selectedQuestion" as="article" class="review-detail-card gap-0 py-0 shadow-none">
+        <header><div><span v-if="selectedQuestion.correct" class="correct-text">정답</span><span v-else class="incorrect-text">오답</span><h3>{{ selectedQuestion.number }}번 문제</h3></div><p>내 답 {{ selectedQuestion.selected.join(', ') || '미응답' }} · 정답 {{ selectedQuestion.answers.join(', ') }}<br />풀이 시간: {{ formatSolvingTime(selectedQuestion.elapsedMillis) }}</p></header>
+        <div class="review-body"><ContentBlock :block="selectedQuestion.content.passage" /><ContentBlock :block="selectedQuestion.content.question" /><ol class="review-choices"><li v-for="choice in selectedQuestion.content.choices" :key="choice.number" :value="choice.number" :class="{ 'correct-answer': selectedQuestion.answers.includes(choice.number), 'selected-answer': selectedQuestion.selected.includes(choice.number) }"><ContentBlock :block="choice.content" /></li></ol>
+          <div class="explanation"><h3>해설</h3><ContentBlock v-if="selectedQuestion.explanation?.html" :block="selectedQuestion.explanation" /><p v-else>등록된 해설이 없습니다. 정답을 참고해 풀이를 복습해주세요.</p><template v-if="selectedQuestion.tips?.html"><h3>풀이 팁</h3><ContentBlock :block="selectedQuestion.tips" /></template></div></div>
       </Card>
-      <div v-else class="review-empty"><p>확인할 오답 번호를 선택해주세요.</p></div>
+      <div v-else class="review-empty"><p>확인할 문항 번호를 선택해주세요.</p></div>
     </section>
   </template>
 </template>

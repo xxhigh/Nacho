@@ -1305,6 +1305,8 @@ dialog p {
 .result-question-number.correct {
     background: var(--color-result-correct-soft);
     color: var(--color-result-correct);
+    justify-content: center;
+    align-content: center;
 }
 .result-question-number.incorrect {
     background: var(--color-error-paper);
@@ -1321,6 +1323,14 @@ dialog p {
     background: var(--color-error);
     color: white;
     box-shadow: 0 0 0 2px var(--background), 0 0 0 3px var(--color-error);
+}
+.review-detail-card .correct-text {
+    color: var(--color-result-correct);
+}
+.result-question-number.correct.selected {
+    background: var(--color-result-correct);
+    color: white;
+    box-shadow: 0 0 0 2px var(--background), 0 0 0 3px var(--color-result-correct);
 }
 .result-answer-table .result-count-cell {
     text-align: center;
@@ -1580,6 +1590,11 @@ dialog p {
         background: var(--color-error);
         color: white;
         border-color: var(--color-error);
+    }
+    button.result-question-number.correct:not(:disabled):hover {
+        background: var(--color-result-correct);
+        color: white;
+        border-color: var(--color-result-correct);
     }
 }
 
