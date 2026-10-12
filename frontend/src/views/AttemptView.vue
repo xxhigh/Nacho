@@ -245,7 +245,7 @@ function chooseCalculatorOperator(nextOperator: CalculatorOperator) {
     const result = calculateValues(calculatorAccumulator, current, calculatorOperator)
     if (!showCalculatorResult(result)) return
     calculatorAccumulator = result
-  } else if (calculatorAccumulator === null) {
+  } else if (!calculatorOperator) {
     calculatorAccumulator = current
   }
   calculatorOperator = nextOperator
@@ -289,8 +289,8 @@ function pressCalculatorKey(key: string) {
 
 function onCalculatorKeydown(event: KeyboardEvent) {
   const target = event.target
-  if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return
-  if (event.key === 'Backspace') return
+  if (target instanceof Element && target.closest('textarea, select, [contenteditable="true"], input:not([type="radio"], [type="checkbox"])')) return
+  if (event.key === 'Backspace' || event.key === 'Tab') return
   const numpadKeys: Record<string, string> = {
     NumpadAdd: '+', NumpadSubtract: '−', NumpadMultiply: '×', NumpadDivide: '÷', NumpadDecimal: '.', NumpadEnter: '=', NumpadEqual: '=',
   }
@@ -320,6 +320,7 @@ async function load() {
     const data = await api<Attempt>(`/attempts/${id}`, { headers: tokenHeader(id) })
     if (data.submittedAt) {
       markSubmitted(id)
+      resetQuestionTools()
       await router.replace(`/results/${id}`)
       return
     }
@@ -479,6 +480,7 @@ async function submit() {
     if (!result.submittedAt) throw new Error('시험 종료 상태를 확인하지 못했습니다. 다시 시도해주세요.')
     remaining.value = 0
     markSubmitted(id)
+    resetQuestionTools()
     submitDialog.value?.close()
     await router.replace(`/results/${id}`)
   } catch (e) { error.value = errorMessage(e); submitDialog.value?.close() }

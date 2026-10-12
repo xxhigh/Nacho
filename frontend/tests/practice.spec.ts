@@ -539,11 +539,14 @@ test('최종 제출은 남은 시간과 관계없이 서버에서 시험을 종�
 
   await page.goto(`/attempts/${id}`)
   await expect(page.getByRole('timer', { name: '현재 영역 남은 시간' })).not.toContainText('00:00')
+  await page.getByLabel('메모 내용').fill('마지막 문제 메모')
+  await page.evaluate(key => localStorage.setItem(key, 'drawing-data'), `skct.attempt.${id}.drawing`)
   await page.getByRole('button', { name: '수열추리 시험 제출', exact: true }).click()
   await page.getByRole('button', { name: '시험 제출 확인', exact: true }).click()
   await page.getByRole('button', { name: '최종 제출', exact: true }).click()
   await expect.poll(() => submitCalled).toBe(true)
   await expect(page).toHaveURL(`/results/${id}`)
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => /\.(memo|drawing)$/.test(key)))).toEqual([])
   await expect(page.getByRole('region', { name: '채점 결과' })).toBeVisible()
   await expect.poll(() => page.evaluate(({ id }) => {
     const records = JSON.parse(localStorage.getItem('skct.attempts.v1') ?? '[]') as Array<{ id: string; submitted: boolean }>
@@ -769,7 +772,25 @@ test('답안 저장 실패 시 선택을 되돌리고 재선택으로 복구한�
   await page.locator('.exam-choice').first().click()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(page.getByRole('radio').first()).toBeChecked()
+  await expect(page.getByRole('radio').first()).toBeEnabled()
+  await page.getByRole('radio').first().focus()
+  await expect(page.getByRole('radio').first()).toBeFocused()
+  await page.keyboard.type('8*2')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Enter')
+  await expect(calculatorOutput).toHaveText('16')
+  await page.evaluate(() => {
+    for (const [key, code] of [['4', 'Numpad4'], ['+', 'NumpadAdd'], ['5', 'Numpad5'], ['Enter', 'NumpadEnter']]) {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true }))
+    }
+  })
+  await expect(calculatorOutput).toHaveText('9')
   await page.getByRole('tab', { name: '메모장' }).click()
+  await memo.focus()
+  await page.keyboard.type('123')
+  await expect(memo).toHaveValue('123')
+  await expect(calculatorOutput).toHaveText('9')
   await memo.fill('NEXT Problem')
   await page.getByRole('button', { name: '7', exact: true }).click()
   await page.evaluate(key => localStorage.setItem(key, 'drawing-data'), `skct.attempt.${id}.drawing`)
