@@ -34,6 +34,17 @@ test('사이드바의 풀이 Tip 그룹은 과목별 링크를 시험 순서로 
   await expect(article.getByRole('heading', { level: 2, name: /창의수리/ })).toHaveCount(0)
 })
 
+test('풀이 Tip의 물결표(~)는 취소선이 아니라 글자 그대로 보인다', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  for (const key of ['verbal-comprehension', 'data-interpretation', 'creative-math', 'verbal-reasoning', 'sequence-reasoning']) {
+    await page.goto(`/tips/${key}`)
+    await expect(page.getByRole('article').getByRole('heading', { level: 2 })).toBeVisible()
+    await expect(page.getByRole('article').locator('del, s, strike')).toHaveCount(0)
+  }
+  await page.goto('/tips/verbal-reasoning')
+  await expect(page.getByRole('article')).toContainText('~B → ~A')
+})
+
 test('과목이 없는 풀이 Tip 주소는 첫 과목으로 보낸다', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/tips')

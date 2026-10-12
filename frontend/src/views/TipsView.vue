@@ -11,6 +11,12 @@ const route = useRoute()
 const markdown = new Marked({
   gfm: true,
   breaks: true,
+  // 풀이법은 부정 기호(~A)와 범위(60~90초)에 물결표를 쓰므로 취소선 문법을 끕니다.
+  tokenizer: {
+    del() {
+      return undefined
+    },
+  },
   renderer: {
     heading({ tokens, depth }) {
       const level = Math.min(depth + 1, 6)
