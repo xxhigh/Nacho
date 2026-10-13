@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, errorMessage } from '../api'
 import { markSubmitted, tokenHeader } from '../sessions'
@@ -15,6 +15,11 @@ const loading = ref(true)
 const error = ref('')
 const selectedNumber = ref<number>()
 const reviewDetail = ref<HTMLElement>()
+const answerOverview = ref<HTMLElement>()
+const pinnedOverviewHeight = ref(0)
+const overviewObserver = new ResizeObserver(([entry]) => {
+  pinnedOverviewHeight.value = Math.ceil(entry?.borderBoxSize[0]?.blockSize ?? 0)
+})
 const sectionDefinitions = [
   { number: 1, name: '언어이해', first: 1, last: 20 },
   { number: 2, name: '자료해석', first: 21, last: 40 },
@@ -38,6 +43,7 @@ const sections = computed(() => result.value?.mode === 'PRACTICE' ? [{
   correct: result.value.questions.filter(question => question.correct).length,
   incorrect: result.value.questions.filter(question => !question.correct).length,
 }] : examSections.value)
+const pinned = computed(() => result.value?.mode === 'PRACTICE')
 const selectedQuestion = computed(() => selectedNumber.value === undefined ? undefined : questionsByNumber.value.get(selectedNumber.value))
 
 async function load() {
@@ -60,7 +66,12 @@ async function selectQuestion(question: Review) {
   reviewDetail.value?.focus({ preventScroll: true })
 }
 
+watch(answerOverview, (element) => {
+  overviewObserver.disconnect()
+  if (element) overviewObserver.observe(element)
+})
 onMounted(load)
+onBeforeUnmount(() => overviewObserver.disconnect())
 </script>
 
 <template>
@@ -71,7 +82,7 @@ onMounted(load)
     <header class="page-heading result-heading"><h1>{{ result.title }}</h1><p>{{ result.mode === 'PRACTICE' ? '연습 결과를 확인하고, 틀린 문항을 선택해 풀이를 돌아보세요.' : '영역별 정답 현황을 확인하고, 틀린 문항을 선택해 풀이를 돌아보세요.' }}</p></header>
     <section class="result-summary" aria-label="채점 결과"><div><span>맞힌 문항</span><p class="score">{{ result.score }}<small> / {{ result.total }}</small></p></div><div><span>정답률</span><strong>{{ Math.round(result.score / result.total * 100) }}%</strong></div><div><span>틀리거나 미응답</span><strong>{{ result.total - result.score }}문항</strong></div></section>
 
-    <section class="answer-overview" aria-labelledby="answer-overview-heading">
+    <section ref="answerOverview" class="answer-overview" :class="{ pinned }" aria-labelledby="answer-overview-heading">
       <div class="answer-overview-head">
         <h2 id="answer-overview-heading">{{ result.mode === 'PRACTICE' ? '연습 문항 결과' : '영역별 문항 결과' }}</h2>
         <div class="answer-legend" aria-label="문항 상태 범례"><span class="correct">정답</span><span class="incorrect">오답·미응답</span><span class="unavailable">정보 없음</span></div>
@@ -98,7 +109,7 @@ onMounted(load)
       </div>
     </section>
 
-    <section ref="reviewDetail" class="selected-review" tabindex="-1" aria-labelledby="review-heading">
+    <section ref="reviewDetail" class="selected-review" :style="pinned ? { '--pinned-overview-height': `${pinnedOverviewHeight}px` } : undefined" tabindex="-1" aria-labelledby="review-heading">
       <div class="selected-review-head"><div><h2 id="review-heading">풀이 돌아보기</h2><p>위의 문항 번호를 선택하면 해당 문항의 문제와 해설이 표시됩니다.</p></div></div>
       <Card v-if="selectedQuestion" as="article" class="review-detail-card gap-0 py-0 shadow-none">
         <header><div><span v-if="selectedQuestion.correct" class="correct-text">정답</span><span v-else class="incorrect-text">오답</span><h3>{{ selectedQuestion.number }}번 문제</h3></div><p>내 답 {{ selectedQuestion.selected.join(', ') || '미응답' }} · 정답 {{ selectedQuestion.answers.join(', ') }}<br />풀이 시간: {{ formatSolvingTime(selectedQuestion.elapsedMillis) }}</p></header>

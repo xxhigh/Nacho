@@ -212,6 +212,7 @@ img {
     --app-header-height: 48px;
     --sidebar-expanded-width: 256px;
     --sidebar-collapsed-width: 48px;
+    --pinned-overview-top: 72px;
     min-height: 100dvh;
     background: var(--background);
     color: var(--foreground);
@@ -1198,6 +1199,17 @@ dialog p {
     display: grid;
     gap: var(--space-xs);
 }
+/* The practice result table stays in view while a long review scrolls underneath it. */
+.answer-overview.pinned {
+    position: sticky;
+    inset-block-start: var(--pinned-overview-top);
+    z-index: 1;
+    margin-block-start: calc(var(--space-sm) * -1);
+    padding-block: var(--space-sm);
+    background: var(--color-paper-2);
+    /* Covers the review card's outer ring, which sits one pixel outside this box. */
+    box-shadow: 0 0 0 1px var(--color-paper-2);
+}
 .answer-overview-head,
 .selected-review-head {
     display: flex;
@@ -1351,7 +1363,7 @@ dialog p {
     display: grid;
     gap: var(--space-md);
     margin-block: var(--space-2xl);
-    scroll-margin-block-start: var(--space-lg);
+    scroll-margin-block-start: calc(var(--pinned-overview-top) + var(--pinned-overview-height, var(--space-lg)));
     outline: none;
 }
 .review-empty {
@@ -1750,6 +1762,7 @@ dialog p {
         display: none;
     }
     .app-shell {
+        --pinned-overview-top: 0px;
         block-size: 100dvh;
         min-height: 0;
         display: grid;

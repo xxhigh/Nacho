@@ -727,6 +727,62 @@ test('응시 결과를 다섯 영역으로 구분하고 선택한 오답 풀이�
   }
 })
 
+test('연습 결과표는 긴 풀이를 스크롤해도 화면에 남고 처음 위치로 돌아온다', async ({ page }) => {
+  const id = '00000000-0000-0000-0000-000000000011'
+  const block = (html: string) => ({ html, text: '', formulas: [] })
+  const questions = Array.from({ length: 20 }, (_, index) => {
+    const number = index + 1
+    return {
+      id: `pinned-${number}`, number, correct: number % 2 === 1, selected: [1], answers: [number % 2 === 1 ? 1 : 2], elapsedMillis: 30_000,
+      content: {
+        passage: block(''), question: block(`<p>${number}번 복습 문제입니다.</p>`),
+        choices: [1, 2, 3, 4, 5].map(choice => ({ number: choice, content: block(`${choice}번 선택지`) })),
+      },
+      explanation: block(Array.from({ length: 60 }, (_, line) => `<p>${number}번 해설 ${line + 1}번째 문단입니다.</p>`).join('')), tips: block(''),
+    }
+  })
+  await page.addInitScript(({ id }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
+    { id, token: 'd'.repeat(64), title: '언어이해 · 주제파악', createdAt: '2026-09-21T08:00:00.000Z', submitted: true, ownerId: '00000000-0000-0000-0000-000000000100' },
+  ])), { id })
+  await page.route(`**/api/attempts/${id}/result`, route => route.fulfill({ json: {
+    id, mode: 'PRACTICE', title: '언어이해 · 주제파악', score: 10, total: 20, submittedAt: '2026-09-21T09:15:00.000Z', questions,
+  } }))
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 800 }]) {
+    await page.setViewportSize(viewport)
+    await page.goto(`/results/${id}`)
+    const overview = page.getByRole('region', { name: '연습 문항 결과' })
+    const review = page.getByRole('region', { name: '풀이 돌아보기' })
+    await expect(overview).toBeVisible()
+    const restingTop = (await overview.boundingBox())!.y
+    // The centre of the box hits the box's own content only when nothing is painted over it.
+    const uncovered = () => overview.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      return box.top >= 0 && box.bottom <= innerHeight
+        && element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+    })
+
+    await page.getByRole('button', { name: '2번 오답', exact: true }).click()
+    const heading = review.getByRole('heading', { name: '풀이 돌아보기' })
+    await expect(review.getByRole('heading', { name: '2번 문제' })).toBeVisible()
+    await expect.poll(uncovered).toBe(true)
+    await expect.poll(async () => (await heading.boundingBox())!.y >= (await overview.boundingBox())!.y + (await overview.boundingBox())!.height - 1).toBe(true)
+
+    await review.locator('.explanation').evaluate(element => element.scrollIntoView({ block: 'end' }))
+    await expect.poll(async () => (await heading.boundingBox())!.y < 0).toBe(true)
+    await expect.poll(uncovered).toBe(true)
+    await page.getByRole('button', { name: '3번 정답', exact: true }).click()
+    await expect(review.getByRole('heading', { name: '3번 문제' })).toBeVisible()
+    await expect.poll(uncovered).toBe(true)
+
+    await page.evaluate(() => {
+      scrollTo(0, 0)
+      document.querySelector('.workspace')!.scrollTop = 0
+    })
+    await expect.poll(async () => Math.round((await overview.boundingBox())!.y)).toBe(Math.round(restingTop))
+  }
+})
+
 test('실제 PostgreSQL 문항으로 시작·저장·재접속·제출·복습한다', async ({ page }) => {
   test.skip(process.env.E2E_REAL_API !== 'true', '실행 중인 백엔드와 가져온 문항이 필요합니다.')
   await page.goto('/')
