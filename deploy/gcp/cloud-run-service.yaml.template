@@ -61,7 +61,7 @@ spec:
             - name: DB_MIN_IDLE
               value: '0'
             - name: SESSION_TIMEOUT
-              value: 4h
+              value: 50h
             - name: SESSION_COOKIE_SECURE
               value: 'true'
             - name: STORAGE_TYPE

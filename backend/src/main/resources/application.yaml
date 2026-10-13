@@ -21,10 +21,10 @@ server:
   forward-headers-strategy: framework
   servlet:
     session:
-      timeout: ${SESSION_TIMEOUT:4h}
+      timeout: ${SESSION_TIMEOUT:50h}
       cookie:
         name: JSESSIONID
-        max-age: ${SESSION_TIMEOUT:4h}
+        max-age: ${SESSION_TIMEOUT:50h}
         http-only: true
         secure: ${SESSION_COOKIE_SECURE:false}
         same-site: lax

@@ -90,7 +90,7 @@ http://localhost:5173 에 접속합니다. Vite는 `/api`를 `localhost:8081`로
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`       | `skct`, `skct-local-dev`                                                                                         |
 | `DB_MAX_POOL_SIZE`, `DB_MIN_IDLE`          | HikariCP 연결 수. 기본값 `5`, `0`                                                                                |
 | `DB_CONNECTION_TIMEOUT_MS`                 | DB 연결 대기 제한. 기본값 `10000`ms                                                                              |
-| `SESSION_TIMEOUT`                          | JDBC 로그인 세션 유효 시간. 기본값 `4h`                                                                          |
+| `SESSION_TIMEOUT`                          | JDBC 로그인 세션 유효 시간. 기본값 `50h`                                                                         |
 | `SESSION_COOKIE_SECURE`                    | HTTPS 운영 환경은 `true`, 로컬 HTTP는 `false`                                                                    |
 | `QUESTION_SOURCE`                          | 백엔드 작업 디렉터리 기준 `../question_images`                                                                   |
 | `MEDIA_ROOT`                               | 로컬 저장소 경로. 백엔드 작업 디렉터리 기준 `../.local/media`                                                    |
@@ -200,13 +200,13 @@ DATABASE_URL=jdbc:postgresql:///skct?cloudSqlInstance=PROJECT_ID:REGION:INSTANCE
 POSTGRES_USER=nacho_app
 POSTGRES_PASSWORD=...
 DB_MAX_POOL_SIZE=5
-SESSION_TIMEOUT=4h
+SESSION_TIMEOUT=50h
 SESSION_COOKIE_SECURE=true
 ```
 
 Cloud Run 서비스 계정에는 **Cloud SQL Client** 역할이 필요합니다. Connector는 애플리케이션 기본 사용자 인증 정보(ADC)를 사용하므로 서비스 계정 키 파일을 컨테이너에 넣지 않습니다. DB 비밀번호는 Secret Manager에서 환경변수로 주입합니다. 운영 DB와 같은 리전에 Cloud Run을 배치하고, 인스턴스 연결 수에 맞춰 `DB_MAX_POOL_SIZE × Cloud Run 최대 인스턴스 수`를 제한하세요.
 
-로그인 세션은 인스턴스 메모리가 아닌 PostgreSQL의 `spring_session`, `spring_session_attributes` 테이블에 저장됩니다. Flyway `V4__jdbc_sessions.sql`이 테이블을 만들며 Spring의 자동 스키마 초기화는 비활성화되어 있습니다. Flyway V5는 응시 기록에 사용자 ID를 추가합니다. 로그인 쿠키 `JSESSIONID`에도 `SESSION_TIMEOUT`과 같은 유효기간(기본 4시간)을 적용하므로 브라우저를 닫았다가 다시 열어도 쿠키가 만료되기 전에는 로그인 상태가 유지됩니다. 서버 세션의 미접속 만료 시간도 기본 4시간이며, 로그아웃하면 쿠키와 서버 세션을 즉시 삭제합니다. 설정 변경 전에 발급된 쿠키는 다시 로그인해야 새 유효기간이 적용됩니다.
+로그인 세션은 인스턴스 메모리가 아닌 PostgreSQL의 `spring_session`, `spring_session_attributes` 테이블에 저장됩니다. Flyway `V4__jdbc_sessions.sql`이 테이블을 만들며 Spring의 자동 스키마 초기화는 비활성화되어 있습니다. Flyway V5는 응시 기록에 사용자 ID를 추가합니다. 로그인 쿠키 `JSESSIONID`에도 `SESSION_TIMEOUT`과 같은 유효기간(기본 50시간)을 적용하므로 브라우저를 닫았다가 다시 열어도 쿠키가 만료되기 전에는 로그인 상태가 유지됩니다. 서버 세션의 미접속 만료 시간도 기본 50시간이며, 로그아웃하면 쿠키와 서버 세션을 즉시 삭제합니다. 설정 변경 전에 발급된 쿠키는 다시 로그인해야 새 유효기간이 적용됩니다.
 
 ### Cloud Storage 이미지 저장소
 

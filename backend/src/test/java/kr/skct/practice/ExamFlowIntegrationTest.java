@@ -78,15 +78,15 @@ class ExamFlowIntegrationTest {
     }
 
     @Test
-    void sessionCookiePersistsForFourHoursAndLogoutInvalidatesIt() throws Exception {
+    void sessionCookiePersistsForFiftyHoursAndLogoutInvalidatesIt() throws Exception {
         var initial = request("GET", "/api/auth/csrf", null, null, null);
         assertThat(initial.statusCode()).isEqualTo(200);
         String setCookie = initial.headers().firstValue("Set-Cookie").orElseThrow();
-        assertThat(setCookie).startsWith("JSESSIONID=").contains("Max-Age=14400", "Expires=", "HttpOnly", "SameSite=Lax");
+        assertThat(setCookie).startsWith("JSESSIONID=").contains("Max-Age=180000", "Expires=", "HttpOnly", "SameSite=Lax");
         String cookie = setCookie.split(";", 2)[0];
         String sessionId = new String(Base64.getDecoder().decode(cookie.substring("JSESSIONID=".length())), StandardCharsets.UTF_8);
         assertThat(jdbc.sql("SELECT max_inactive_interval FROM spring_session WHERE session_id = :id")
-                .param("id", sessionId).query(Integer.class).single()).isEqualTo(14_400);
+                .param("id", sessionId).query(Integer.class).single()).isEqualTo(180_000);
 
         String subject = UUID.randomUUID().toString();
         var user = authUsers.upsertGoogle(subject, subject + "@example.com", "쿠키 테스트", null, true);
