@@ -297,14 +297,14 @@ function onCalculatorKeydown(event: KeyboardEvent) {
   if (review.value) return
   const target = event.target
   if (target instanceof Element && target.closest('textarea, select, [contenteditable="true"], input:not([type="radio"], [type="checkbox"])')) return
-  if (event.key === 'Backspace' || event.key === 'Tab') return
+  if (event.key === 'Tab') return
   const numpadKeys: Record<string, string> = {
     NumpadAdd: '+', NumpadSubtract: '−', NumpadMultiply: '×', NumpadDivide: '÷', NumpadDecimal: '.', NumpadEnter: '=', NumpadEqual: '=',
   }
   const key = (/^Numpad\d$/.test(event.code) ? event.code.at(-1) : undefined)
     ?? numpadKeys[event.code]
     ?? (/^\d$/.test(event.key) ? event.key : undefined)
-    ?? ({ '+': '+', '-': '−', '*': '×', '/': '÷', '.': '.', '=': '=', Enter: '=' }[event.key])
+    ?? ({ '+': '+', '-': '−', '*': '×', '/': '÷', '.': '.', '=': '=', Enter: '=', Backspace: 'Esc' }[event.key])
   if (!key) return
   event.preventDefault()
   pressCalculatorKey(key)
