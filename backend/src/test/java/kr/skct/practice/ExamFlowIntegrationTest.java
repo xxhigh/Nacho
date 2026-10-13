@@ -372,6 +372,64 @@ class ExamFlowIntegrationTest {
     }
 
     @Test
+    void practiceAnswerReviewPausesQuestionAndSectionTimersUntilClosed() throws Exception {
+        String sourceKey = "answer-review-" + UUID.randomUUID();
+        fixture(sourceKey, 1, "", 2);
+        json(request("POST", "/api/admin/imports", "X-Admin-Token", "integration-admin", ""));
+        UUID exam = jdbc.sql("SELECT id FROM exams WHERE source_key = :key").param("key", sourceKey).query(UUID.class).single();
+
+        var real = attemptService.start(exam, null);
+        UUID question = attemptService.get(real.id(), real.token(), null).questions().getFirst().id();
+        assertThat(request("POST", "/api/attempts/" + real.id() + "/questions/" + question + "/review/open",
+                "X-Attempt-Token", real.token(), "").statusCode()).isEqualTo(403);
+
+        var practice = attemptService.start(exam, null, "EXAM_PRACTICE");
+        UUID id = practice.id();
+        String token = practice.token(), review = "/api/attempts/" + id + "/questions/" + question + "/review/";
+        attemptService.startSection(id, token, 1, null);
+        attemptService.startQuestion(id, token, question, null);
+        jdbc.sql("UPDATE attempts SET started_at = now() - interval '2 hours', section_started_at = now() - interval '14 minutes' WHERE id = :id")
+                .param("id", id).update();
+        jdbc.sql("UPDATE attempt_questions SET opened_at = now() - interval '40 seconds' WHERE attempt_id = :id").param("id", id).update();
+        var opened = json(request("POST", review + "open", "X-Attempt-Token", token, ""));
+        assertThat(opened.path("answers").get(0).asInt()).isEqualTo(2);
+        assertThat(opened.path("explanation").path("html").asText()).contains("해설 원문입니다.");
+
+        // Ten minutes pass while the review stays open; without the pause the section would have expired.
+        rewind(id, "10 minutes");
+        var paused = attemptService.get(id, token, null);
+        assertThat(paused.currentSection()).isEqualTo(1);
+        assertThat(paused.sectionStartedAt()).isNotNull();
+        assertThat(paused.reviewQuestionId()).isEqualTo(question);
+        var reopened = json(request("POST", review + "open", "X-Attempt-Token", token, ""));
+        assertThat(Instant.parse(reopened.path("reviewOpenedAt").asText())).isEqualTo(paused.reviewOpenedAt());
+
+        var closed = json(request("POST", review + "close", "X-Attempt-Token", token, ""));
+        assertThat(closed.path("pausedMillis").asLong()).isBetween(600_000L, 605_000L);
+        assertThat(Duration.between(Instant.now(), Instant.parse(closed.path("sectionDeadlineAt").asText())))
+                .isBetween(Duration.ofSeconds(50), Duration.ofSeconds(60));
+        var resumed = attemptService.get(id, token, null);
+        assertThat(resumed.reviewQuestionId()).isNull();
+        assertThat(resumed.questions().getFirst().pausedMillis()).isEqualTo(closed.path("pausedMillis").asLong());
+
+        // Answering without closing first still ends the pause and keeps the viewing time out of the record.
+        json(request("POST", review + "open", "X-Attempt-Token", token, ""));
+        rewind(id, "1 minute");
+        attemptService.save(id, token, question, List.of(2), false, null);
+        assertThat(attemptService.get(id, token, null).reviewQuestionId()).isNull();
+        assertThat(attemptService.completeQuestion(id, token, question, null).elapsedMillis()).isBetween(40_000L, 45_000L);
+    }
+
+    /** Simulates time passing for an attempt whose answer review is open. */
+    private void rewind(UUID id, String interval) {
+        jdbc.sql("UPDATE attempts SET section_started_at = section_started_at - CAST(:interval AS interval), "
+                + "review_opened_at = review_opened_at - CAST(:interval AS interval) WHERE id = :id")
+                .param("interval", interval).param("id", id).update();
+        jdbc.sql("UPDATE attempt_questions SET opened_at = opened_at - CAST(:interval AS interval) WHERE attempt_id = :id")
+                .param("interval", interval).param("id", id).update();
+    }
+
+    @Test
     void mergesLegacyTypesAndAssignsReviewedArithmeticWithoutOverwritingManualAssignments() throws Exception {
         String sourceKey = "2026_상_2";
         fixture(sourceKey, 42, "", 1);

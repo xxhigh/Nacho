@@ -89,6 +89,18 @@ public class ExamController {
         return attempts.completeQuestion(id, token, questionId, owner(authentication));
     }
 
+    @PostMapping("/attempts/{id}/questions/{questionId}/review/open")
+    public AttemptService.QuestionReview openReview(@PathVariable UUID id, @PathVariable UUID questionId,
+            @RequestHeader("X-Attempt-Token") String token, Authentication authentication) {
+        return attempts.openReview(id, token, questionId, owner(authentication));
+    }
+
+    @PostMapping("/attempts/{id}/questions/{questionId}/review/close")
+    public AttemptService.ReviewClosed closeReview(@PathVariable UUID id, @PathVariable UUID questionId,
+            @RequestHeader("X-Attempt-Token") String token, Authentication authentication) {
+        return attempts.closeReview(id, token, questionId, owner(authentication));
+    }
+
     @PutMapping("/attempts/{id}/answers/{questionId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void save(@PathVariable UUID id, @PathVariable UUID questionId, @RequestHeader("X-Attempt-Token") String token,

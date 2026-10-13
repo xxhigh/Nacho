@@ -307,7 +307,7 @@ test('문제별 최단 기록과 누적 시간을 표시하고 이동·제출 �
     id: `timed-${number}`, number, sourceNumber: number, sourceTitle: '시간 기록 원문',
     selected: [] as number[], flagged: false, multiple: number === 2,
     openedAt: null as string | null, completedAt: null as string | null, elapsedMillis: null as number | null,
-    fastestElapsedMillis: number === 1 ? 40_000 : null,
+    fastestElapsedMillis: number === 1 ? 40_000 : null, pausedMillis: 0,
     content: { question: block(`<p>${number}번 시간 기록 문제입니다.</p>`), passage: block(''),
       choices: [1, 2].map(number => ({ number, content: block(`${number}번 보기`) })) },
   }))
@@ -393,6 +393,110 @@ test('문제별 최단 기록과 누적 시간을 표시하고 이동·제출 �
   await expect(page.getByLabel('2번 풀이 시간: 00:50')).toHaveText('00:50')
   await page.getByRole('button', { name: '2번 오답', exact: true }).click()
   await expect(page.locator('.review-detail-card header')).toContainText('풀이 시간: 00:50')
+})
+
+test('연습 중 정답 및 해설 팝업은 X 버튼으로만 닫히고 열려 있는 동안 풀이 시간과 영역 시간을 멈춘다', async ({ page }) => {
+  const id = '00000000-0000-0000-0000-000000000070'
+  const base = Date.now()
+  let elapsed = 0
+  let mode = 'EXAM_PRACTICE'
+  const iso = (time: number) => new Date(time).toISOString()
+  const block = (html: string) => ({ html, text: '', formulas: [] })
+  const state = { sectionStartedAt: base, openedAt: null as number | null, pausedMillis: 0, reviewOpenedAt: null as number | null }
+  const sectionDeadline = () => iso(state.sectionStartedAt + 15 * 60_000)
+  await page.clock.install({ time: new Date(base) })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.addInitScript(({ id }) => localStorage.setItem('skct.attempts.v1', JSON.stringify([
+    { id, token: 't'.repeat(64), title: '해설 보기 연습', createdAt: new Date().toISOString(), submitted: false,
+      ownerId: '00000000-0000-0000-0000-000000000100' },
+  ])), { id })
+  await page.route(`**/api/attempts/${id}`, route => route.fulfill({ json: {
+    id, mode, examId: exam.id, title: '해설 보기 연습', serverTime: iso(base + elapsed), startedAt: iso(base),
+    deadlineAt: iso(base + 75 * 60_000), sectionStartedAt: iso(state.sectionStartedAt), sectionDeadlineAt: sectionDeadline(),
+    sectionDurationMinutes: 15, currentSection: 1, currentSectionName: '언어이해', totalQuestions: 1, answeredCount: 0,
+    submittedAt: null, score: null,
+    sections: [{ number: 1, key: 'verbal-comprehension', name: '언어이해', firstQuestion: 1, lastQuestion: 20, questionCount: 1,
+      answeredCount: 0, status: 'current' }],
+    questions: [{ id: 'review-1', number: 1, sourceNumber: 1, sourceTitle: null, selected: [], flagged: false, multiple: false,
+      openedAt: state.openedAt === null ? null : iso(state.openedAt), completedAt: null, elapsedMillis: null,
+      fastestElapsedMillis: null, pausedMillis: state.pausedMillis,
+      content: { question: block('<p>해설 보기 문제입니다.</p>'), passage: block(''),
+        choices: [1, 2].map(number => ({ number, content: block(`${number}번 보기`) })) } }],
+    reviewQuestionId: state.reviewOpenedAt === null ? null : 'review-1',
+    reviewOpenedAt: state.reviewOpenedAt === null ? null : iso(state.reviewOpenedAt),
+  } }))
+  await page.route(`**/api/attempts/${id}/questions/review-1/start`, route => {
+    state.openedAt ??= base + elapsed
+    return route.fulfill({ json: { serverTime: iso(base + elapsed), openedAt: iso(state.openedAt), completedAt: null, elapsedMillis: null } })
+  })
+  await page.route(`**/api/attempts/${id}/questions/review-1/review/open`, route => {
+    state.reviewOpenedAt ??= base + elapsed
+    return route.fulfill({ json: { serverTime: iso(base + elapsed), reviewOpenedAt: iso(state.reviewOpenedAt), answers: [2],
+      explanation: block('<p>2번이 정답인 이유입니다.</p>'), tips: block('<p>선택지를 먼저 읽습니다.</p>') } })
+  })
+  await page.route(`**/api/attempts/${id}/questions/review-1/review/close`, route => {
+    const paused = base + elapsed - (state.reviewOpenedAt ?? base + elapsed)
+    state.pausedMillis += paused
+    state.sectionStartedAt += paused
+    state.reviewOpenedAt = null
+    return route.fulfill({ json: { serverTime: iso(base + elapsed), deadlineAt: iso(base + 75 * 60_000 + state.pausedMillis),
+      sectionStartedAt: iso(state.sectionStartedAt), sectionDeadlineAt: sectionDeadline(), pausedMillis: state.pausedMillis } })
+  })
+  const pass = async (millis: number) => { elapsed += millis; await page.clock.fastForward(millis) }
+  const questionTimer = page.locator('.question-time-summary [role="timer"]')
+  const sectionTimer = page.locator('.topbar-timer strong')
+  const dialog = page.locator('dialog.answer-review-dialog')
+  const reviewButton = page.getByRole('button', { name: '정답 및 해설 보기', exact: true })
+
+  await page.goto(`/attempts/${id}`)
+  await expect(page.getByRole('radio').first()).toBeEnabled()
+  await pass(25_000)
+  await expect(questionTimer).toHaveText('이번 풀이 시간: 00:25')
+  await expect(sectionTimer).toHaveText('14:35')
+  const reviewBox = await reviewButton.boundingBox()
+  const nextBox = await page.locator('.question-footer .exam-button.primary').boundingBox()
+  expect(reviewBox!.x + reviewBox!.width).toBeLessThanOrEqual(nextBox!.x)
+  expect(Math.abs(reviewBox!.y - nextBox!.y)).toBeLessThan(4)
+
+  await reviewButton.click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.answer-review-body > p')).toHaveText('정답: 2')
+  await expect(dialog).toContainText('2번이 정답인 이유입니다.')
+  await expect(dialog).toContainText('선택지를 먼저 읽습니다.')
+  await pass(60_000)
+  await expect(questionTimer).toHaveText('이번 풀이 시간: 00:25')
+  await expect(sectionTimer).toHaveText('14:35')
+
+  // Only the X button may dismiss the popup.
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.mouse.click(5, 5)
+  await expect(dialog).toBeVisible()
+  await page.reload()
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('2번이 정답인 이유입니다.')
+  await pass(30_000)
+  await expect(questionTimer).toHaveText('이번 풀이 시간: 00:25')
+  await expect(sectionTimer).toHaveText('14:35')
+
+  const closeButton = dialog.getByRole('button', { name: '정답 및 해설 닫기', exact: true })
+  const closeBox = await closeButton.boundingBox()
+  const dialogBox = await dialog.boundingBox()
+  expect(closeBox!.x).toBeGreaterThan(dialogBox!.x + dialogBox!.width / 2)
+  expect(closeBox!.y - dialogBox!.y).toBeLessThan(60)
+  await closeButton.click()
+  await expect(dialog).toBeHidden()
+  expect(state.pausedMillis).toBe(90_000)
+  await expect(questionTimer).toHaveText('이번 풀이 시간: 00:25')
+  await expect(sectionTimer).toHaveText('14:35')
+  await pass(5_000)
+  await expect(questionTimer).toHaveText('이번 풀이 시간: 00:30')
+  await expect(sectionTimer).toHaveText('14:30')
+
+  mode = 'EXAM'
+  await page.reload()
+  await expect(page.getByRole('radio').first()).toBeEnabled()
+  await expect(reviewButton).toHaveCount(0)
 })
 
 test('모바일에서는 응시기록만 접근할 수 있다', async ({ page }) => {

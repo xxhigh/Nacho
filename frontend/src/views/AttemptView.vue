@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { api, ApiError, errorMessage } from '../api'
 import { markSubmitted, tokenHeader } from '../sessions'
-import type { Attempt, Question, QuestionTiming, Result } from '../types'
+import type { Attempt, Question, QuestionReview, QuestionTiming, Result, ReviewClosed } from '../types'
 import ContentBlock from '../components/ContentBlock.vue'
 import { formatSolvingTime } from '@/lib/time'
 import { Badge } from '@/components/ui/badge'
@@ -39,6 +39,9 @@ let calculatorAwaitingOperand = false
 let calculatorHasError = false
 const sectionDialog = ref<HTMLDialogElement>()
 const submitDialog = ref<HTMLDialogElement>()
+const reviewDialog = ref<HTMLDialogElement>()
+const review = ref<QuestionReview>()
+const reviewBusy = ref(false)
 const question = computed(() => attempt.value?.questions[index.value])
 const section = computed(() => attempt.value?.sections.find(item => item.number === attempt.value?.currentSection))
 const sectionAnswered = computed(() => attempt.value?.questions.filter(q => q.selected.length).length ?? 0)
@@ -46,6 +49,7 @@ const sectionUnanswered = computed(() => (attempt.value?.questions.length ?? 0) 
 const progress = computed(() => attempt.value?.totalQuestions ? Math.round(attempt.value.answeredCount / attempt.value.totalQuestions * 100) : 0)
 const isPractice = computed(() => attempt.value?.mode === 'PRACTICE')
 const isExamPractice = computed(() => attempt.value?.mode === 'EXAM_PRACTICE')
+const canReview = computed(() => attempt.value?.mode !== 'EXAM')
 const waitingForSection = computed(() => isExamPractice.value && attempt.value?.sectionStartedAt === null)
 const timeLabel = computed(() => `${Math.floor(remaining.value / 60).toString().padStart(2, '0')}:${(remaining.value % 60).toString().padStart(2, '0')}`)
 const isFinalSection = computed(() => isPractice.value || attempt.value?.currentSection === 5)
@@ -56,6 +60,8 @@ let performanceAtLoad = 0
 let transitionCheckedForSection = 0
 let questionServerAtLoad = 0
 let questionPerformanceAtLoad = 0
+// Server time at which the open answer review froze the timers.
+let reviewPausedAt: number | undefined
 let drawing = false
 let drawingObserver: ResizeObserver | undefined
 let drawingRestored = false
@@ -288,6 +294,7 @@ function pressCalculatorKey(key: string) {
 }
 
 function onCalculatorKeydown(event: KeyboardEvent) {
+  if (review.value) return
   const target = event.target
   if (target instanceof Element && target.closest('textarea, select, [contenteditable="true"], input:not([type="radio"], [type="checkbox"])')) return
   if (event.key === 'Backspace' || event.key === 'Tab') return
@@ -331,6 +338,10 @@ async function load() {
     }
     if (previousSection !== data.currentSection) index.value = savedPosition(data.currentSection, data.questions.length)
     else index.value = Math.max(index.value, savedPosition(data.currentSection, data.questions.length))
+    const reviewIndex = data.questions.findIndex(item => item.id === data.reviewQuestionId)
+    if (reviewIndex >= 0) index.value = reviewIndex
+    reviewPausedAt = data.reviewOpenedAt ? Date.parse(data.reviewOpenedAt) : undefined
+    if (!data.reviewQuestionId) dismissReview()
     serverAtLoad = Date.parse(data.serverTime)
     performanceAtLoad = performance.now()
     questionServerAtLoad = serverAtLoad
@@ -338,10 +349,11 @@ async function load() {
     updateQuestionTime()
     remaining.value = data.mode === 'PRACTICE' ? 1 : data.sectionDeadlineAt === null
       ? data.sectionDurationMinutes * 60
-      : Math.max(0, Math.ceil((Date.parse(data.sectionDeadlineAt) - serverAtLoad) / 1000))
+      : Math.max(0, Math.ceil((Date.parse(data.sectionDeadlineAt) - (reviewPausedAt ?? serverAtLoad)) / 1000))
     transitionCheckedForSection = remaining.value ? 0 : data.currentSection
   } catch (e) { error.value = errorMessage(e) }
   finally { loading.value = false }
+  if (attempt.value?.reviewQuestionId && !review.value) await openReview()
 }
 
 function updateQuestionTime() {
@@ -350,9 +362,9 @@ function updateQuestionTime() {
     questionElapsedMillis.value = q.elapsedMillis
     return
   }
-  let now = questionServerAtLoad + performance.now() - questionPerformanceAtLoad
+  let now = reviewPausedAt ?? questionServerAtLoad + performance.now() - questionPerformanceAtLoad
   if (!isPractice.value && attempt.value?.sectionDeadlineAt) now = Math.min(now, Date.parse(attempt.value.sectionDeadlineAt))
-  questionElapsedMillis.value = q?.openedAt ? Math.max(0, now - Date.parse(q.openedAt)) : 0
+  questionElapsedMillis.value = q?.openedAt ? Math.max(0, now - Date.parse(q.openedAt) - q.pausedMillis) : 0
 }
 
 async function initializeQuestionTiming() {
@@ -490,12 +502,63 @@ async function submit() {
 function tick() {
   updateQuestionTime()
   if (!attempt.value || attempt.value.mode === 'PRACTICE' || !attempt.value.sectionDeadlineAt) return
-  const elapsed = performance.now() - performanceAtLoad
-  remaining.value = Math.max(0, Math.ceil((Date.parse(attempt.value.sectionDeadlineAt) - serverAtLoad - elapsed) / 1000))
+  const now = reviewPausedAt ?? serverAtLoad + performance.now() - performanceAtLoad
+  remaining.value = Math.max(0, Math.ceil((Date.parse(attempt.value.sectionDeadlineAt) - now) / 1000))
   if (!remaining.value && transitionCheckedForSection !== attempt.value.currentSection && !saving.value && !transitioning.value) {
     transitionCheckedForSection = attempt.value.currentSection
     void load()
   }
+}
+
+function dismissReview() {
+  review.value = undefined
+  reviewDialog.value?.close()
+}
+
+async function openReview() {
+  const q = question.value
+  if (!q || reviewBusy.value) return
+  reviewBusy.value = true
+  error.value = ''
+  try {
+    const data = await api<QuestionReview>(`/attempts/${id}/questions/${q.id}/review/open`, {
+      method: 'POST', headers: tokenHeader(id),
+    })
+    review.value = data
+    reviewPausedAt = Date.parse(data.reviewOpenedAt)
+    tick()
+    if (!reviewDialog.value?.open) reviewDialog.value?.showModal()
+  } catch (e) {
+    error.value = errorMessage(e)
+    if (e instanceof ApiError && e.status === 409) await load()
+  } finally { reviewBusy.value = false }
+}
+
+async function closeReview() {
+  const q = question.value
+  if (!q || !attempt.value || reviewBusy.value) return
+  reviewBusy.value = true
+  error.value = ''
+  try {
+    const { serverTime, pausedMillis, ...timing } = await api<ReviewClosed>(`/attempts/${id}/questions/${q.id}/review/close`, {
+      method: 'POST', headers: tokenHeader(id),
+    })
+    q.pausedMillis = pausedMillis
+    Object.assign(attempt.value, timing, { reviewQuestionId: null, reviewOpenedAt: null })
+    serverAtLoad = questionServerAtLoad = Date.parse(serverTime)
+    performanceAtLoad = questionPerformanceAtLoad = performance.now()
+    reviewPausedAt = undefined
+    dismissReview()
+    tick()
+  } catch (e) {
+    error.value = errorMessage(e)
+    if (e instanceof ApiError && e.status === 409) await load()
+  } finally { reviewBusy.value = false }
+}
+
+// The popup may only be dismissed with its X button, so undo any other close.
+function keepReviewOpen() {
+  if (review.value) reviewDialog.value?.showModal()
 }
 
 async function nextQuestion() {
@@ -518,7 +581,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
 }
 
 function onVisibility() {
-  if (document.visibilityState === 'visible' && !saving.value && !timingBusy.value && !transitioning.value && !submitting.value) void load()
+  if (document.visibilityState === 'visible' && !saving.value && !timingBusy.value && !reviewBusy.value && !transitioning.value && !submitting.value) void load()
 }
 
 watch(() => [question.value?.id, loading.value], () => { void initializeQuestionTiming() }, { flush: 'post' })
@@ -597,7 +660,10 @@ onBeforeUnmount(() => {
 
         <footer class="question-footer">
           <span><strong>{{ localQuestionNumber }}</strong> / {{ attempt.questions.length }} 문항</span>
-          <Button class="exam-button primary" :disabled="saving || timingBusy || !question.openedAt || transitioning || submitting" @click="nextQuestion">{{ index === attempt.questions.length - 1 ? (isPractice ? '연습 마치기' : '영역 마치기') : '다음 문제' }} <span aria-hidden="true">→</span></Button>
+          <div class="question-footer-actions">
+            <Button v-if="canReview" variant="outline" class="exam-button" :disabled="saving || timingBusy || reviewBusy || !question.openedAt || transitioning || submitting" @click="openReview">정답 및 해설 보기</Button>
+            <Button class="exam-button primary" :disabled="saving || timingBusy || !question.openedAt || transitioning || submitting" @click="nextQuestion">{{ index === attempt.questions.length - 1 ? (isPractice ? '연습 마치기' : '영역 마치기') : '다음 문제' }} <span aria-hidden="true">→</span></Button>
+          </div>
         </footer>
       </Card>
 
@@ -639,6 +705,15 @@ onBeforeUnmount(() => {
 
     <dialog ref="submitDialog" @cancel="event => { if (submitting) event.preventDefault() }">
       <h2>{{ isPractice ? '연습을 마칠까요?' : '최종 답안을 제출할까요?' }}</h2><p>제출 후에는 답안을 수정할 수 없습니다.</p><div class="actions"><Button variant="outline" :disabled="submitting" @click="submitDialog?.close()">계속 풀기</Button><Button :disabled="submitting || saving" @click="submit">{{ submitting ? '제출 중…' : '최종 제출' }}</Button></div>
+    </dialog>
+
+    <dialog ref="reviewDialog" class="answer-review-dialog" closedby="none" aria-labelledby="answer-review-heading" @cancel.prevent @close="keepReviewOpen">
+      <header><h2 id="answer-review-heading">정답 및 해설</h2><button type="button" aria-label="정답 및 해설 닫기" :disabled="reviewBusy" @click="closeReview">✕</button></header>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <div v-if="review" class="answer-review-body">
+        <p><strong>정답: {{ review.answers.join(', ') }}</strong></p>
+        <div class="explanation"><h3>해설</h3><ContentBlock v-if="review.explanation?.html" :block="review.explanation" /><p v-else>등록된 해설이 없습니다. 정답을 참고해 풀이를 복습해주세요.</p><template v-if="review.tips?.html"><h3>풀이 팁</h3><ContentBlock :block="review.tips" /></template></div>
+      </div>
     </dialog>
   </div>
 </template>

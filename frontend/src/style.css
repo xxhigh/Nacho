@@ -2314,6 +2314,46 @@ dialog p {
     border-radius: 0;
     white-space: nowrap;
 }
+.question-footer-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+.answer-review-dialog {
+    width: min(92%, 760px);
+    padding: 0;
+    overflow: auto;
+}
+.answer-review-dialog > header {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-md);
+    padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-lg);
+    border-bottom: 1px solid var(--border);
+    background: var(--popover);
+}
+.answer-review-dialog > header h2 {
+    margin: 0;
+}
+.answer-review-dialog > header button {
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+.answer-review-dialog > [role="alert"],
+.answer-review-body {
+    padding-inline: var(--space-lg);
+}
+.answer-review-body {
+    padding-bottom: var(--space-lg);
+}
 .exam-button.primary {
     background: var(--color-exam-accent);
     color: var(--color-exam-accent-ink);
